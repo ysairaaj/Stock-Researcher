@@ -11,8 +11,9 @@ Signal engine: swing points, support / resistance levels, and structure analysis
   flip: a broken support above price becomes resistance and vice versa),
   merged where a low-cluster and a high-cluster overlap (confluence), filtered,
   and sorted nearest-first.
-- Fibonacci retracement uses the most recent confirmed swing high and the
-  swing low that occurred before it.
+- Fibonacci retracement uses the dominant recent swing: among the last
+  FIB_PIVOT_HISTORY confirmed swing highs, pick the high whose impulse
+  leg (trough after the prior swing high → that high) has the largest range.
 """
 import numpy as np
 
@@ -24,6 +25,7 @@ from tools.price_history import get_weekly_history, LOOKBACK_YEARS, INTERVAL
 # ---------------------------------------------------------------------------
 
 SWING_LOOKBACK = 3            # bars on each side for a confirmed swing
+FIB_PIVOT_HISTORY = 6         # recent swing highs scanned for dominant fib leg
 BASE_TOLERANCE = 0.02         # minimum cluster width (2%)
 ATR_TOLERANCE_FACTOR = 0.5    # tolerance = max(BASE, factor * ATR / close)
 RECENT_WEEKS_STRONG = 26      # last touch within this -> +2 recency
@@ -103,6 +105,54 @@ def detect_swing_points(df, lookback=SWING_LOOKBACK):
             swing_lows.append((ts, low, vol))
 
     return swing_highs, swing_lows
+
+
+def _select_fib_pivots(swing_highs, swing_lows):
+    """
+    Choose Fibonacci anchors from the dominant recent impulse leg.
+
+    Among the last FIB_PIVOT_HISTORY confirmed swing highs, for each high H
+    take the lowest swing low strictly between the previous swing high and H
+    (the trough that started the move into H). Pick the (high, low) pair with
+    the largest range. Falls back to last swing high + deepest prior low.
+    """
+    if not swing_highs or not swing_lows:
+        return None
+
+    n = min(FIB_PIVOT_HISTORY, len(swing_highs))
+    start = len(swing_highs) - n
+    best = None
+    best_range = -1.0
+
+    for i in range(start, len(swing_highs)):
+        high_ts, high_price, _ = swing_highs[i]
+        if i > 0:
+            prev_high_ts = swing_highs[i - 1][0]
+            lows_in_leg = [
+                (ts, p) for ts, p, _ in swing_lows if prev_high_ts < ts < high_ts
+            ]
+        else:
+            lows_in_leg = [(ts, p) for ts, p, _ in swing_lows if ts < high_ts]
+
+        if not lows_in_leg:
+            continue
+
+        low_ts, low_price = min(lows_in_leg, key=lambda x: x[1])
+        rng = high_price - low_price
+        if rng > best_range:
+            best_range = rng
+            best = (high_ts, high_price, low_ts, low_price)
+
+    if best is not None:
+        return best
+
+    high_ts, high_price, _ = swing_highs[-1]
+    lows_before = [(ts, p) for ts, p, _ in swing_lows if ts < high_ts]
+    if lows_before:
+        low_ts, low_price = min(lows_before, key=lambda x: x[1])
+    else:
+        low_ts, low_price, _ = swing_lows[-1]
+    return (high_ts, high_price, low_ts, low_price)
 
 
 # ---------------------------------------------------------------------------
@@ -376,23 +426,22 @@ def analyze_structure(ticker, interval="1wk"):
         print(f"[tools] analyze_structure: insufficient swing points for {ticker}")
         return {"ticker": ticker, "error": "insufficient_history"}
 
-    # ----- Fibonacci: most recent swing high and the lowest swing low before it -----
+    # ----- Fibonacci: dominant recent impulse (largest leg among last N highs) -----
 
-    pivot_high_ts, pivot_high_price, _ = swing_highs[-1]
+    pivots = _select_fib_pivots(swing_highs, swing_lows)
+    if pivots is None:
+        print(f"[tools] analyze_structure: no fib pivots for {ticker}")
+        return {"ticker": ticker, "error": "insufficient_history"}
 
-    lows_before_high = [(ts, p) for ts, p, _ in swing_lows if ts < pivot_high_ts]
-    if lows_before_high:
-        pivot_low_ts, pivot_low_price = min(lows_before_high, key=lambda x: x[1])
-    else:
-        pivot_low_ts, pivot_low_price, _ = swing_lows[-1]
-
+    pivot_high_ts, pivot_high_price, pivot_low_ts, pivot_low_price = pivots
     recent_high = max(pivot_high_price, pivot_low_price)
     recent_low = min(pivot_high_price, pivot_low_price)
 
     print(
         f"[tools] analyze_structure pivots for {ticker}: "
         f"high={pivot_high_price:.2f} on {pivot_high_ts.date()}, "
-        f"low={pivot_low_price:.2f} on {pivot_low_ts.date()}"
+        f"low={pivot_low_price:.2f} on {pivot_low_ts.date()} "
+        f"(dominant of last {min(FIB_PIVOT_HISTORY, len(swing_highs))} swing highs)"
     )
 
     diff = recent_high - recent_low

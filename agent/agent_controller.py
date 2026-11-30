@@ -213,7 +213,10 @@ TOOLS AND PARAMETERS
        - current_price, bars, tolerance_pct (cluster width used, volatility-scaled)
        - weekly_atr (14-week ATR in price units) and weekly_atr_pct (ATR as % of price);
          use these for ATR-based stops
-       - recent_high, recent_low, fib_levels (0.236 / 0.382 / 0.5 / 0.618)
+       - recent_high, recent_low, fib_levels (0.236 / 0.382 / 0.5 / 0.618);
+         fib anchors are the dominant recent impulse (largest high–low among the
+         last few confirmed swing highs), NOT the 7-year ATH/ATL and NOT blindly
+         the chronologically latest swing high
        - supports: list of zones BELOW current price, sorted NEAREST FIRST
        - resistance: list of zones AT OR ABOVE current price, sorted NEAREST FIRST
        - nearest_support, nearest_resistance: price of index 0 of each list (or null)
