@@ -14,3 +14,6 @@ memory/conversation.json
 
 # Research pipeline artifacts (can be large)
 memory/reports/
+
+# One-off local analysis / report scripts (not part of the agent)
+local_analysis/

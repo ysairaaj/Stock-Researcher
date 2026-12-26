@@ -11,6 +11,11 @@ import time
 from datetime import datetime, timezone
 
 from brokers.registry import get_adapters, available_brokers
+from tools.portfolio_history import (
+    LATEST_SNAPSHOT_FILE,
+    record_portfolio_snapshot,
+    record_watchlist_snapshot,
+)
 
 CACHE_FILE = os.path.join("memory", "holdings_cache.json")
 CACHE_TTL_MINUTES = 15
@@ -113,6 +118,13 @@ def fetch_holdings(broker="all", market=DEFAULT_MARKET, refresh=False):
     if not refresh and _cache_is_fresh(cache, key, market):
         cache = dict(cache)
         cache["cache_hit"] = True
+        # Bootstrap history once if nothing has been logged yet (cache hits
+        # normally skip recording to avoid duplicate noise).
+        if not os.path.exists(LATEST_SNAPSHOT_FILE):
+            try:
+                record_portfolio_snapshot(cache)
+            except Exception as e:
+                print(f"[tools] portfolio_history: bootstrap snapshot failed: {e}")
         return cache
 
     merged = {}
@@ -205,6 +217,10 @@ def fetch_holdings(broker="all", market=DEFAULT_MARKET, refresh=False):
     }
 
     _write_cache(result)
+    try:
+        record_portfolio_snapshot(result)
+    except Exception as e:
+        print(f"[tools] portfolio_history: snapshot record failed: {e}")
     return result
 
 
@@ -367,10 +383,15 @@ def fetch_watchlist(broker="indmoney", market=DEFAULT_MARKET):
             tickers.append(t)
 
     print(f"[tools] fetch_watchlist: {len(tickers)} tickers from {brokers_used}")
-    return {
+    result = {
         "tickers": tickers,
         "source": "+".join(brokers_used),
         "lists": lists,
         "brokers": brokers_used,
         "warnings": warnings,
     }
+    try:
+        record_watchlist_snapshot(result)
+    except Exception as e:
+        print(f"[tools] portfolio_history: watchlist record failed: {e}")
+    return result
