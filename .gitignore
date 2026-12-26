@@ -9,7 +9,8 @@ __pycache__/
 memory/indmoney_oauth.json
 memory/holdings_cache.json
 memory/portfolio_history/
-memory/
+memory/agent_todos.json
+memory/conversation.json
 
 # Research pipeline artifacts (can be large)
 memory/reports/
