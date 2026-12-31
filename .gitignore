@@ -8,6 +8,7 @@ __pycache__/
 # Broker secrets and account data: never commit
 .env
 memory/indmoney_oauth.json
+memory/indmoney_phone_test.json
 memory/holdings_cache.json
 memory/portfolio_history/
 memory/agent_todos.json
