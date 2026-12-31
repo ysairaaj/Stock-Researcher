@@ -201,7 +201,9 @@ def plan_trade(
     reward_amount = shares * reward_per_share
 
     # Decision
-    if reward_risk < settings["min_reward_risk"]:
+    # Compare at the 2 decimals that get reported: prices rounded to the cent
+    # would otherwise turn an exact 2:1 into 1.9988 and reject it.
+    if round(reward_risk, 2) < settings["min_reward_risk"]:
         decision = "reject"
         reasons.append(
             f"reward:risk {reward_risk:.2f} below minimum {settings['min_reward_risk']:.1f}"
