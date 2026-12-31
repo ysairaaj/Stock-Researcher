@@ -6,6 +6,7 @@ venv/Scripts
 __pycache__/
 
 # Broker secrets and account data: never commit
+.env
 memory/indmoney_oauth.json
 memory/holdings_cache.json
 memory/portfolio_history/
