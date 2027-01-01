@@ -127,6 +127,9 @@ class IndstocksTrading:
     def place(self, order):
         return self._request("POST", "/v1/order/place", json=order)
 
+    def cancel(self, order_id):
+        return self._request("POST", "/v1/order/cancel", json={"order_id": str(order_id)})
+
     def order_book(self):
         data = self._request("GET", "/v1/orders?status=all&limit=10")
         return (data.get("data") or {}).get("orders") or data.get("data") or []

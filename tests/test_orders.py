@@ -21,6 +21,8 @@ class FakeBroker:
         self.open = True
         self.held = 2.0
         self.fail = None
+        self.cancelled = []
+        self.status = "ACCEPTED"
 
     def token_ready(self):
         return True
@@ -51,7 +53,12 @@ class FakeBroker:
         return list(self.book)
 
     def get_order(self, order_id):
-        return {"order_id": order_id, "order_status": "ACCEPTED"}
+        return {"order_id": order_id, "order_status": self.status, "remarks": None}
+
+    def cancel(self, order_id):
+        self.cancelled.append(order_id)
+        self.status = "CANCELLED"
+        return {"data": {"order_id": order_id, "order_status": "CANCEL_REQUEST_ACCEPTED"}}
 
 
 class OrderTest(local.TempMemory):
@@ -61,9 +68,12 @@ class OrderTest(local.TempMemory):
         patch = mock.patch.object(cards, "_broker_factory", lambda user_id: self.broker)
         patch.start()
         self.addCleanup(patch.stop)
-        env = mock.patch.dict(os.environ, {"ORDERS_ENABLED": "false"})
+        env = mock.patch.dict(os.environ, {"ORDERS_ENABLED": "false", "ORDERS_ALLOWED_USERS": ""})
         env.start()
         self.addCleanup(env.stop)
+        pause = mock.patch.object(cards, "_pause", lambda seconds: None)
+        pause.start()
+        self.addCleanup(pause.stop)
 
     def ready_buy(self):
         with user_context(local.ALICE):
@@ -80,7 +90,7 @@ class OrderTest(local.TempMemory):
 
     def test_second_confirm_does_not_place_another_order(self):
         card = self.ready_buy()
-        with mock.patch.dict(os.environ, {"ORDERS_ENABLED": "true"}), user_context(local.ALICE):
+        with mock.patch.dict(os.environ, {"ORDERS_ENABLED": "true", "ORDERS_ALLOWED_USERS": local.ALICE}), user_context(local.ALICE):
             cards.confirm(card["id"], card["version"], schedule_check=lambda c: True)
             _, message = cards.confirm(card["id"], card["version"], schedule_check=lambda c: True)
         self.assertEqual(len(self.broker.placed), 1)
@@ -110,7 +120,7 @@ class OrderTest(local.TempMemory):
 
         card = self.ready_buy()
         self.broker.fail = TradingError("lost", "order_outcome_unknown", 503)
-        with mock.patch.dict(os.environ, {"ORDERS_ENABLED": "true"}), user_context(local.ALICE):
+        with mock.patch.dict(os.environ, {"ORDERS_ENABLED": "true", "ORDERS_ALLOWED_USERS": local.ALICE}), user_context(local.ALICE):
             cards.confirm(card["id"], card["version"], schedule_check=lambda c: True)
             self.broker.fail = None
             self.broker.book.append({
@@ -134,6 +144,31 @@ class OrderTest(local.TempMemory):
             cards.edit_card(card["id"], card["version"], 80, None)
             with self.assertRaises(ValueError):
                 cards.confirm(card["id"], card["version"], schedule_check=lambda c: True)
+
+    def test_orders_stay_off_for_anyone_not_on_the_allow_list(self):
+        card = self.ready_buy()
+        with mock.patch.dict(os.environ, {"ORDERS_ENABLED": "true", "ORDERS_ALLOWED_USERS": local.BOB}), user_context(local.ALICE):
+            _, message = cards.confirm(card["id"], card["version"], schedule_check=lambda c: True)
+        self.assertIn("switched off", message)
+        self.assertEqual(self.broker.placed, [])
+
+    def test_cancel_withdraws_a_placed_order_once(self):
+        card = self.ready_buy()
+        with mock.patch.dict(os.environ, {"ORDERS_ENABLED": "true", "ORDERS_ALLOWED_USERS": local.ALICE}), user_context(local.ALICE):
+            placed, _ = cards.confirm(card["id"], card["version"], schedule_check=lambda c: True)
+            cancelled, message = cards.cancel_placed(placed["id"])
+            again, second = cards.cancel_placed(placed["id"])
+        self.assertEqual(self.broker.cancelled, ["9"])
+        self.assertEqual(cancelled["result"], "CANCELLED")
+        self.assertIn("cancelled", message)
+        self.assertIn("already", second)
+        self.assertEqual(again["result"], "CANCELLED")
+
+    def test_order_book_match_prefers_remarks(self):
+        card = {"id": "abcd", "ticker": "AAPL", "side": "BUY", "order_type": "LIMIT"}
+        self.assertTrue(cards._same_order(card, {"remarks": "abcd", "symbol": "MSFT"}, 0))
+        self.assertFalse(cards._same_order(card, {"remarks": "other", "symbol": "AAPL",
+                                                  "txn_type": "BUY", "order_type": "LIMIT"}, 0))
 
     def test_fee_estimate_uses_the_plan(self):
         plan_a = estimate(1000, "BUY", "A")

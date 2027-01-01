@@ -228,6 +228,7 @@ def deploy():
     _function(account, WORKER, BOT["worker_memory_mb"], BOT["worker_timeout_seconds"],
               {"DISCORD_PUBLIC_KEY": public_key, "STORAGE_BACKEND": "dynamodb", "LLM_PROVIDER": "composer",
                "ORDERS_ENABLED": "false",
+               "ORDERS_ALLOWED_USERS": "",
                "WORKER_ARN": f"arn:aws:lambda:{REGION}:{account}:function:{WORKER}",
                "SCHEDULER_ROLE_ARN": f"arn:aws:iam::{account}:role/{SCHEDULER_ROLE}"},
               ["--image-uri", image], ["--package-type", "Image"])
