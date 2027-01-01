@@ -23,7 +23,7 @@ COMMANDS = [
     _command("disconnect", "Sign out of INDmoney"),
     _command("new", "Start a fresh conversation"),
     _command("status", "Your connection, usage and limits"),
-    _command("token", "Save today's INDstocks trading token"),
+    _command("token", "Open the token page and save today's trading token"),
     _command("buy", "Draft a buy for you to review",
              _option(STRING, "ticker", "Stock symbol", required=True),
              _option(NUMBER, "amount", "Dollars to spend, for a market buy"),
