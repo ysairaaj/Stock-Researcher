@@ -51,7 +51,11 @@ print("Commands: /connect, /disconnect, /new (fresh conversation).\n")
 
 while True:
 
-    query = input("Ask: ")
+    try:
+        query = input("Ask: ")
+    except (EOFError, KeyboardInterrupt):
+        print()
+        break
 
     with user_context(LOCAL_USER):
 
