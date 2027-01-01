@@ -1,14 +1,11 @@
-import yfinance as yf
-import pandas as pd
+from tools.price_history import get_recent_history
 
 def get_market_data(ticker):
 
     print(f"[tools] get_market_data called with ticker={ticker}")
 
-    stock = yf.Ticker(ticker)
-
-    df_daily = stock.history(period="2y")
-    df_weekly = stock.history(period="2y", interval="1wk")
+    df_daily = get_recent_history(ticker, "1d")
+    df_weekly = get_recent_history(ticker, "1wk")
 
     if df_daily.empty or df_weekly.empty:
         return {"error": "No data found"}
@@ -27,7 +24,8 @@ def get_market_data(ticker):
     return {
         "ticker": ticker,
         "current_price": current_price,
-        "weekly_atr": weekly_atr
+        "weekly_atr": weekly_atr,
+        "data_fetched_at": df_daily.attrs.get("fetched_at"),
     }
 
 if __name__ == "__main__":

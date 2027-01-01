@@ -503,6 +503,7 @@ def analyze_structure(ticker, interval="1wk"):
         "lookback_years": LOOKBACK_YEARS,
         "bars": int(len(df)),
         "current_price": close,
+        "data_fetched_at": df.attrs.get("fetched_at"),
         "weekly_atr": weekly_atr,
         "weekly_atr_pct": weekly_atr_pct,
         "tolerance_pct": round(tolerance * 100, 2),

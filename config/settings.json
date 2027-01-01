@@ -3,7 +3,14 @@
     "enabled": ["indmoney"]
   },
   "freshness_hours": {
-    "holdings": 12
+    "holdings": 12,
+    "stock_data": 24
+  },
+  "limits": {
+    "max_order_usd": 2000
+  },
+  "daily": {
+    "max_parallel_downloads": 8
   },
   "session": {
     "max_chars": 24000

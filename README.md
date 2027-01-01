@@ -207,6 +207,16 @@ STORAGE_BACKEND=dynamodb python -m tools.export_data --user <id>   # download sn
 
 ---
 
+# Daily Run
+
+```
+python -m jobs.daily
+```
+
+Refreshes the shared price cache (used by all analysis for 24 hours), saves a portfolio snapshot and prints a summary with any opportunities. No model is used. `python -m tools.upload_history --user <id>` copies your local history to DynamoDB.
+
+---
+
 # Local LLM Integration
 
 The system runs using a local large language model via **Ollama**.

@@ -11,7 +11,7 @@ import tempfile
 from contextlib import contextmanager
 
 from agent.context import LOCAL_USER
-from storage.base import check_user_id, split_name
+from storage.base import SHARED, check_user_id, split_name
 
 USERS_DIR = "users"
 
@@ -23,6 +23,8 @@ class LocalStorage:
     def _path(self, user_id, name):
         check_user_id(user_id)
         parts = split_name(name)
+        if user_id == SHARED:
+            return os.path.join(self.root, "cache", *parts)
         if user_id != LOCAL_USER:
             return os.path.join(self.root, USERS_DIR, user_id, *parts)
         # The local user's folder contains everyone else's; keep it out of reach.

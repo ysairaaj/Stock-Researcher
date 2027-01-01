@@ -15,6 +15,9 @@ memory/agent_todos.json
 memory/conversation.json
 memory/strategy.json
 memory/users/
+memory/cache/
+memory/daily/
+memory/preferences.json
 memory/*.lock
 export/
 

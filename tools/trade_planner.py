@@ -11,6 +11,13 @@ from storage import user_store
 from tools.holdings_aggregator import get_portfolio_snapshot
 
 RISK_SETTINGS_FILE = "risk_settings.json"
+PREFERENCES_FILE = "preferences.json"
+
+
+def max_order_usd():
+    """The current user's limit per order."""
+    own = user_store().read_json(PREFERENCES_FILE, default={}).get("max_order_usd")
+    return float(own if own is not None else config.get("limits", "max_order_usd"))
 
 # ---------------------------------------------------------------------------
 # Settings: app defaults plus whatever this user has changed
