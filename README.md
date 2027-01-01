@@ -181,6 +181,19 @@ This allows the AI to remember user preferences and portfolio details.
 
 ---
 
+# Choosing the Model
+
+Set `LLM_PROVIDER` in `.env` (see `.env.example`), or for one run:
+
+```
+LLM_PROVIDER=composer python run_agent.py
+```
+
+* `ollama` (default): a local model, nothing leaves your machine for reasoning.
+* `composer`: Composer 2.5 (standard speed) through the Cursor SDK. Needs `CURSOR_API_KEY`; usage is billed to that account and your prompts, including holdings, are sent to Cursor.
+
+---
+
 # Local LLM Integration
 
 The system runs using a local large language model via **Ollama**.

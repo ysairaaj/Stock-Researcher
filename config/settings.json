@@ -8,6 +8,10 @@
   "session": {
     "max_chars": 24000
   },
+  "model": {
+    "composer": "composer-2.5",
+    "composer_fast": false
+  },
   "risk_defaults": {
     "risk_percent": 0.02,
     "max_position_pct": 0.2,

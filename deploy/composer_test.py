@@ -1,7 +1,7 @@
 """
 Run the existing agent loop with Composer 2.5 in place of Ollama.
 
-    pip install -r requirements.txt cursor-sdk
+    pip install -r requirements.txt
     python deploy/composer_test.py                    # sample questions
     python deploy/composer_test.py "your question"
 
@@ -18,11 +18,10 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 
-from cursor_sdk import Agent, AgentOptions, LocalAgentOptions, ModelParameterValue, ModelSelection
-
 import agent.agent_controller as controller
-from agent.context import LOCAL_USER, user_context
+import config
 import tools.holdings_aggregator as holdings
+from agent.context import LOCAL_USER, user_context
 from storage import user_store
 
 QUESTIONS = [
@@ -31,43 +30,18 @@ QUESTIONS = [
     "Should I buy NVDA? Size the position for me.",
 ]
 
-# The default variant of composer-2.5 is "fast", which costs more.
-MODEL = ModelSelection(id="composer-2.5", params=[ModelParameterValue(id="fast", value="false")])
-
-SYSTEM_PROMPT = (
-    "You are the text model inside a stock research program. You cannot run "
-    "anything yourself. The program runs tools for you when you reply with the "
-    "JSON its instructions describe. Reply with that JSON only."
-)
-
 calls = []
 
 
-def read_env():
-    with open(os.path.join(ROOT, ".env"), encoding="utf-8") as f:
-        for line in f:
-            key, sep, value = line.strip().partition("=")
-            if sep and value and not key.startswith("#"):
-                os.environ.setdefault(key, value.strip().strip("\"'"))
-
-
-def make_ask(workdir):
-    def ask(prompt, model=None, num_predict=None):
+def count_calls(ask):
+    def counted(*args, **kwargs):
         started = time.time()
-        # A custom system_prompt is not enabled for every account, so prepend it.
-        result = Agent.prompt(f"{SYSTEM_PROMPT}\n\n{prompt}", AgentOptions(
-            api_key=os.environ["CURSOR_API_KEY"],
-            model=MODEL,
-            tools=[],
-            local=LocalAgentOptions(cwd=workdir),
-        ))
-        calls.append({"seconds": time.time() - started, "usage": result.usage, "model": result.model})
-        if result.status != "finished":
-            raise RuntimeError(f"Composer run {result.status}: {result.error_message}")
-        print(f"[composer] {calls[-1]['seconds']:.1f}s  {result.usage}")
-        return result.result or ""
+        reply = ask(*args, **kwargs)
+        calls.append(time.time() - started)
+        print(f"[test] model call took {calls[-1]:.1f}s")
+        return reply
 
-    return ask
+    return counted
 
 
 def use_sample_portfolio():
@@ -91,7 +65,8 @@ def use_sample_portfolio():
 
 
 def main():
-    read_env()
+    config.load_env()
+    os.environ["LLM_PROVIDER"] = "composer"
     if not os.environ.get("CURSOR_API_KEY"):
         sys.exit("CURSOR_API_KEY is empty in .env")
 
@@ -102,7 +77,7 @@ def main():
         os.makedirs("memory")
         if os.path.exists(settings):
             shutil.copy(settings, "memory")
-        controller.ask_llm = make_ask(workdir)
+        controller.ask_llm = count_calls(controller.ask_llm)
 
         with user_context(LOCAL_USER):
             for question in sys.argv[1:] or QUESTIONS:
@@ -118,9 +93,6 @@ def main():
                     answer = f"FAILED: {type(e).__name__}: {e}"
                 print(f"\nANSWER:\n{answer}")
                 print(f"\n-> {len(calls) - before} model calls, {time.time() - started:.1f}s total")
-
-        if calls:
-            print(f"\nModel used: {calls[-1]['model']}")
     finally:
         os.chdir(ROOT)
         shutil.rmtree(workdir, ignore_errors=True)

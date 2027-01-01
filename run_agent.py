@@ -1,6 +1,9 @@
 import argparse
+
+import config
 from agent.agent_controller import run_agent
 from agent.context import LOCAL_USER, user_context
+from agent.llm_interface import llm_provider
 from agent.memory_engine import clear_conversation
 
 parser = argparse.ArgumentParser()
@@ -13,7 +16,10 @@ parser.add_argument(
 
 args = parser.parse_args()
 
+config.load_env()
+
 print("==== LOCAL TRADING AI ====\n")
+print(f"Model provider: {llm_provider()}")
 print("Type /new to start a fresh conversation.\n")
 
 while True:
