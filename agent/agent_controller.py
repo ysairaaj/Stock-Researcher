@@ -813,7 +813,7 @@ def _narrate_ticker(summary, model=None):
     return str(summary.get("action_reason") or summary.get("action") or "No narrative.")
 
 
-def _build_final_research_answer(report, narratives, model=None):
+def _build_final_research_answer(report, narratives, model=None, instructions=""):
     from agent.model_manager import NUM_PREDICT_RESEARCH
 
     compact = {
@@ -826,6 +826,7 @@ def _build_final_research_answer(report, narratives, model=None):
     }
     prompt = (
         render_system_prompt()
+        + instructions
         + "\nuser: Write the final portfolio research report from the COMPACT JSON below. "
         "Do not invent tickers or numbers. Cover: Market Context; Holdings strong/weak/"
         "concentrated; Watchlist buy candidates; Action list (hold/trim/wait/buy_candidate). "
@@ -897,7 +898,7 @@ def _fallback_research_markdown(report, narratives):
     return "\n".join(lines)
 
 
-def run_research_portfolio_flow(user_query, model=None):
+def run_research_portfolio_flow(user_query, model=None, instructions=""):
     """
     Hard-orchestrated research: code runs the pipeline, then the LLM narrates
     one deep-dive ticker at a time, then writes the final report from compact JSON.
@@ -928,7 +929,7 @@ def run_research_portfolio_flow(user_query, model=None):
     # Reload in case of partial saves
     narratives.update(load_research_narratives(run_id))
 
-    answer = _build_final_research_answer(report, narratives, model=model)
+    answer = _build_final_research_answer(report, narratives, model=model, instructions=instructions)
     add_message("assistant", answer)
     return answer
 
@@ -964,18 +965,21 @@ def _summarise_session(messages, max_chars, model=None):
     return raw
 
 
-def run_agent(user_query, model=None):
-    """Answer one message for the current user (see agent/context.py)."""
+def run_agent(user_query, model=None, instructions=""):
+    """
+    Answer one message for the current user (see agent/context.py).
+    `instructions` is added to the prompt, e.g. how to format for the screen.
+    """
 
     add_message("user", user_query)
     compact_conversation(lambda messages, size: _summarise_session(messages, size, model))
 
     if needs_research_portfolio(user_query):
-        return run_research_portfolio_flow(user_query, model=model)
+        return run_research_portfolio_flow(user_query, model=model, instructions=instructions)
 
     history = load_conversation()
 
-    conversation = render_system_prompt() + "\n"
+    conversation = render_system_prompt() + instructions + "\n"
 
     for msg in history:
 

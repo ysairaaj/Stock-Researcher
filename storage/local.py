@@ -8,6 +8,7 @@ import fcntl
 import json
 import os
 import tempfile
+import time
 from contextlib import contextmanager
 
 from agent.context import LOCAL_USER
@@ -100,6 +101,17 @@ class LocalStorage:
         path = self._path(user_id, name)
         if os.path.exists(path):
             os.remove(path)
+
+    def claim(self, user_id, name, seconds):
+        with self.lock(user_id, f"claim-{name}"):
+            held_until = self.read_json(user_id, f"{name}.claim", default=0)
+            if held_until > time.time():
+                return False
+            self.write_json(user_id, f"{name}.claim", time.time() + seconds)
+            return True
+
+    def release(self, user_id, name):
+        self.delete(user_id, f"{name}.claim")
 
     @contextmanager
     def lock(self, user_id, name):

@@ -17,3 +17,6 @@ cursor-sdk>=1.7.0
 boto3>=1.41
 botocore[crt]
 cryptography>=42
+
+# Time zone names (the daily limit resets at midnight in India)
+tzdata

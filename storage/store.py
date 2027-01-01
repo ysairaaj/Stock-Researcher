@@ -57,6 +57,12 @@ class UserStore:
     def lock(self, name):
         return self._backend.lock(self.user_id, name)
 
+    def claim(self, name, seconds):
+        return self._backend.claim(self.user_id, name, seconds)
+
+    def release(self, name):
+        self._backend.release(self.user_id, name)
+
 
 def user_store(user_id=None):
     """Store for `user_id`, or for the current user when omitted."""
