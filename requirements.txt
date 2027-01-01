@@ -9,3 +9,6 @@ duckduckgo-search>=4.0.0
 
 # Broker integration: INDmoney MCP server (OAuth 2.1 + PKCE, streamable HTTP)
 mcp>=2.0
+
+# Composer model through the Cursor SDK (LLM_PROVIDER=composer)
+cursor-sdk>=1.7.0
