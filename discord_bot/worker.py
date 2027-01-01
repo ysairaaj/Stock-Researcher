@@ -31,12 +31,14 @@ from tools.holdings_aggregator import (
 from tools.order_cards import (
     card_buttons,
     card_text,
+    cancel_placed,
     check_card,
     confirm,
     create_card,
     dismiss,
     edit_card,
     load,
+    placed_buttons,
     review,
     take_pending,
 )
@@ -74,6 +76,11 @@ def _today():
 def _daily_limit():
     preferences = user_store().read_json("preferences.json", default={})
     return int(preferences.get("daily_questions") or config.get("limits", "daily_questions"))
+
+
+def _brokerage_plan():
+    preferences = user_store().read_json("preferences.json", default={})
+    return str(preferences.get("brokerage_plan") or config.get("orders", "default_plan")).upper()
 
 
 def _used_today():
@@ -186,7 +193,8 @@ def _settings(options):
             return f"Could not change that: {result['error']}"
 
     risk = get_risk_settings()
-    return (f"Order limit: ${max_order_usd():,.0f}\n"
+    return (f"Brokerage plan: {_brokerage_plan()}\n"
+            f"Order limit: ${max_order_usd():,.0f}\n"
             f"Risk per trade: {risk['risk_percent'] * 100:g}%\n"
             f"Largest position: {risk['max_position_pct'] * 100:g}%\n"
             f"Questions a day: {_daily_limit()}")
@@ -237,19 +245,54 @@ def _button(custom_id, reply):
             else:
                 reply.answer("Cancelled. Nothing was sent.")
         elif action == "confirm":
-            card, message = confirm(parts[1], parts[2], schedule_check=_schedule_check)
-            reply.answer(message)
+            card, message = confirm(
+                parts[1], parts[2], schedule_check=_schedule_check, schedule_refresh=_schedule_refresh)
+            reply.answer(message, placed_buttons(card))
+        elif action == "cancel_order":
+            card, message = cancel_placed(parts[1])
+            reply.answer(message, placed_buttons(card))
         elif action == "check":
             card = check_card(parts[1])
-            reply.answer(f"Order status: {card.get('result') or card.get('status')}")
+            if card and card.get("order_id"):
+                card = load(parts[1])
+            reply.answer(
+                f"Order status: {(card or {}).get('result') or (card or {}).get('status')}",
+                placed_buttons(card),
+            )
         else:
             reply.answer("That button no longer works.")
     except ValueError as e:
         card = load(parts[1]) if len(parts) > 1 else None
         if card and card.get("status") == "ready":
             reply.answer(f"{card_text(card)}\n\n{e}", card_buttons(card))
+        elif card:
+            reply.answer(str(e), placed_buttons(card))
         else:
             reply.answer(str(e))
+
+
+def _schedule_refresh(card):
+    """Refresh holdings an hour after an order. Failure here does not undo the order."""
+    if os.environ.get("STORAGE_BACKEND", "local") != "dynamodb":
+        return
+    try:
+        import boto3
+        from datetime import datetime, timedelta, timezone
+
+        when = datetime.now(timezone.utc) + timedelta(hours=1)
+        boto3.client("scheduler").create_schedule(
+            Name=f"sr-hold-{card['id']}",
+            ScheduleExpression=f"at({when.strftime('%Y-%m-%dT%H:%M:%S')})",
+            FlexibleTimeWindow={"Mode": "OFF"},
+            ActionAfterCompletion="DELETE",
+            Target={
+                "Arn": os.environ["WORKER_ARN"],
+                "RoleArn": os.environ["SCHEDULER_ROLE_ARN"],
+                "Input": json.dumps({"job": "refresh_holdings", "user": current_user_id()}),
+            },
+        )
+    except Exception as e:
+        log.error("could not schedule the holdings refresh: %s", type(e).__name__)
 
 
 def _schedule_check(card):

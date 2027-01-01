@@ -16,13 +16,30 @@ from tools.trade_planner import max_order_usd
 _broker_factory = IndstocksTrading
 
 
+FINAL = ("FILLED", "CANCELLED", "REJECTED", "FAILED", "EXPIRED")
+# Tests replace this so cancel and status checks do not wait.
+_pause = time.sleep
+
+
 def orders_enabled():
     flag = os.environ.get("ORDERS_ENABLED", "").strip().lower()
-    if flag in ("1", "true", "yes"):
-        return True
     if flag in ("0", "false", "no"):
+        on = False
+    elif flag in ("1", "true", "yes"):
+        on = True
+    else:
+        on = bool(config.get("orders", "enabled"))
+    if not on:
         return False
-    return bool(config.get("orders", "enabled"))
+    allowed = {part.strip() for part in os.environ.get("ORDERS_ALLOWED_USERS", "").split(",") if part.strip()}
+    if not allowed:
+        return False
+    from agent.context import current_user
+
+    try:
+        return str(current_user()) in allowed
+    except Exception:
+        return False
 
 
 def broker():
@@ -213,6 +230,8 @@ def review(card_id, version):
 
 
 def _same_order(card, row, since):
+    if row.get("remarks"):
+        return str(row.get("remarks")) == card["id"]
     if str(row.get("symbol", "")).upper() != card["ticker"]:
         return False
     if str(row.get("txn_type", "")).upper() != card["side"]:
@@ -222,31 +241,102 @@ def _same_order(card, row, since):
     return True
 
 
+def _refresh_status(card):
+    """Read the latest status. Never places or cancels."""
+    if not card.get("order_id"):
+        return card
+    found = broker().get_order(card["order_id"])
+    card["result"] = found.get("order_status") or card.get("result")
+    if found.get("remarks"):
+        card["remarks"] = found.get("remarks")
+    return save(card)
+
+
+def placed_buttons(card):
+    if not card or card.get("status") not in ("placed", "unknown"):
+        return None
+    if card.get("status") == "unknown" or not card.get("order_id"):
+        return [{"type": 1, "components": [
+            {"type": 2, "style": 1, "label": "Check again", "custom_id": f"check.{card['id']}"},
+        ]}]
+    if str(card.get("result") or "").upper() in FINAL:
+        return None
+    return [{"type": 1, "components": [
+        {"type": 2, "style": 4, "label": "Cancel order", "custom_id": f"cancel_order.{card['id']}"},
+        {"type": 2, "style": 1, "label": "Check again", "custom_id": f"check.{card['id']}"},
+    ]}]
+
+
 def check_card(card_id):
     """Look up an unknown result. Never places or resends."""
     card = load(card_id)
     if not card:
         return None
+    if card["status"] == "placed" and card.get("order_id"):
+        return _refresh_status(card)
     if card["status"] not in ("sending", "unknown"):
         return card
     trade = broker()
     if card.get("order_id"):
-        found = trade.get_order(card["order_id"])
         card["status"] = "placed"
-        card["result"] = found.get("order_status")
-        return save(card)
+        return _refresh_status(card)
     matches = [row for row in trade.order_book() if _same_order(card, row, card.get("sent_at") or 0)]
     if len(matches) == 1:
         card["order_id"] = matches[0].get("order_id")
         card["status"] = "placed"
         card["result"] = matches[0].get("order_status")
+        if matches[0].get("remarks"):
+            card["remarks"] = matches[0].get("remarks")
         return save(card)
     card["status"] = "unknown"
     card["result"] = "not confirmed"
     return save(card)
 
 
-def confirm(card_id, version, schedule_check=None):
+def cancel_placed(card_id):
+    """Cancel a live order this user already placed. Safe to tap twice."""
+    card = load(card_id)
+    if not card or not card.get("order_id"):
+        raise ValueError("There is no open order to cancel.")
+    trade = broker()
+    if not trade.token_ready():
+        raise ValueError("Today's trading token is missing. Use /token.")
+    card = _refresh_status(card)
+    status = str(card.get("result") or "").upper()
+    if status in FINAL:
+        return card, f"This order is already {status}."
+
+    last_error = None
+    for attempt in range(3):
+        try:
+            trade.cancel(card["order_id"])
+            last_error = None
+            break
+        except TradingError as e:
+            last_error = e
+            if e.code == "pending_broker_confirmation" and attempt < 2:
+                _pause(3)
+                continue
+            if e.code in ("timeout", "order_outcome_unknown", "network"):
+                break
+            raise ValueError(str(e)) from e
+    if last_error and last_error.code not in ("timeout", "order_outcome_unknown", "network"):
+        raise ValueError(str(last_error))
+
+    for wait in (2, 3, 5):
+        _pause(wait)
+        card = _refresh_status(card)
+        if str(card.get("result") or "").upper() in FINAL:
+            break
+    status = str(card.get("result") or "not confirmed")
+    if status.upper() == "CANCELLED":
+        return card, "Order cancelled."
+    if status.upper() in FINAL:
+        return card, f"Order {status}."
+    return card, "Cancel requested. The order is not confirmed cancelled yet. Tap Check again."
+
+
+def confirm(card_id, version, schedule_check=None, schedule_refresh=None):
     """
     Send at most once. Returns (card, message).
     `schedule_check(card)` must succeed before a live send.
@@ -326,4 +416,13 @@ def confirm(card_id, version, schedule_check=None):
     sending["status"] = "placed"
     sending["result"] = data.get("order_status")
     save(sending)
-    return sending, f"Order {sending['result'] or 'sent'}."
+    if sending.get("order_id"):
+        _pause(2)
+        sending = _refresh_status(sending)
+    if schedule_refresh:
+        schedule_refresh(sending)
+    status = sending.get("result") or "sent"
+    extra = ""
+    if str(status).upper() not in FINAL:
+        extra = " Tap Cancel order if you want to withdraw it."
+    return sending, f"Order {status}.{extra}"
