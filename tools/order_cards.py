@@ -67,7 +67,7 @@ def save(card):
 
 
 def create_card(ticker, side, order_type, reason="", amount_usd=None, shares=None, limit_price=None,
-                stop=None, target=None):
+                stop=None, target=None, sell_all=False):
     """A ready card. Raises ValueError with a sentence the user can read."""
     ticker = str(ticker).upper().strip()
     side = str(side).upper()
@@ -78,14 +78,26 @@ def create_card(ticker, side, order_type, reason="", amount_usd=None, shares=Non
         raise ValueError("A market buy needs a dollar amount.")
     if order_type == "LIMIT" and (not shares or not limit_price):
         raise ValueError("A limit order needs shares and a price.")
-    if order_type == "MARKET" and side == "SELL" and not shares:
-        raise ValueError("A market sell needs a share count.")
+    if order_type == "MARKET" and side == "SELL" and not sell_all and not shares and not amount_usd:
+        raise ValueError("A market sell needs a share count, a dollar amount, or sell-all.")
 
-    value = float(amount_usd or 0) or float(shares or 0) * float(limit_price or 0)
-    if value <= 0:
-        raise ValueError("The order size must be above zero.")
-    if value > max_order_usd():
-        raise ValueError(f"That is above your order limit of ${max_order_usd():,.0f}.")
+    # A market sell has no price yet. Confirm checks the live holding and the limit.
+    if order_type == "MARKET" and side == "SELL":
+        if sell_all:
+            pass
+        elif amount_usd is not None:
+            if float(amount_usd) <= 0:
+                raise ValueError("The order size must be above zero.")
+            if float(amount_usd) > max_order_usd():
+                raise ValueError(f"That is above your order limit of ${max_order_usd():,.0f}.")
+        elif float(shares) <= 0:
+            raise ValueError("The order size must be above zero.")
+    else:
+        value = float(amount_usd or 0) or float(shares or 0) * float(limit_price or 0)
+        if value <= 0:
+            raise ValueError("The order size must be above zero.")
+        if value > max_order_usd():
+            raise ValueError(f"That is above your order limit of ${max_order_usd():,.0f}.")
 
     now = int(time.time())
     card = {
@@ -97,6 +109,7 @@ def create_card(ticker, side, order_type, reason="", amount_usd=None, shares=Non
         "order_type": order_type,
         "amount_usd": None if amount_usd is None else round(float(amount_usd), 2),
         "shares": None if shares is None else float(shares),
+        "sell_all": bool(sell_all),
         "limit_price": None if limit_price is None else round(float(limit_price), 2),
         "stop": stop,
         "target": target,
@@ -111,7 +124,8 @@ def create_card(ticker, side, order_type, reason="", amount_usd=None, shares=Non
 
 
 def card_text(card):
-    size = (f"${card['amount_usd']:,.2f}" if card.get("amount_usd") is not None
+    size = ("all shares" if card.get("sell_all")
+            else f"${card['amount_usd']:,.2f}" if card.get("amount_usd") is not None
             else f"{card['shares']:g} shares")
     price = f" at ${card['limit_price']:,.2f}" if card.get("limit_price") else ""
     lines = [
@@ -136,7 +150,7 @@ def card_buttons(card):
     edit = "|".join([
         "edit", card["id"], str(card["version"]),
         "m" if card.get("amount_usd") is not None else "q",
-        str(card["amount_usd"] if card.get("amount_usd") is not None else card["shares"]),
+        str(card["amount_usd"] if card.get("amount_usd") is not None else (card["shares"] or 0)),
         str(card["limit_price"] or "-"),
     ])
     return [{"type": 1, "components": [
@@ -176,16 +190,25 @@ def edit_card(card_id, version, size, price):
     card = load(card_id)
     if not card or card["status"] != "ready" or card["version"] != int(version):
         raise ValueError("That card changed. Use the latest card.")
+    if card.get("sell_all"):
+        card["sell_all"] = False
+        card["amount_usd"] = None
     if card.get("amount_usd") is not None:
         card["amount_usd"] = round(float(size), 2)
         value = card["amount_usd"]
+        if value <= 0 or value > max_order_usd():
+            raise ValueError(f"The size must be above $0 and at most ${max_order_usd():,.0f}.")
     else:
         card["shares"] = float(size)
         if price not in (None, "", "-"):
             card["limit_price"] = round(float(price), 2)
-        value = card["shares"] * float(card.get("limit_price") or 0)
-    if value <= 0 or value > max_order_usd():
-        raise ValueError(f"The size must be above $0 and at most ${max_order_usd():,.0f}.")
+        if card["shares"] <= 0:
+            raise ValueError("The share count must be above zero.")
+        # A market sell has no price yet. Confirm checks the live value and the limit.
+        if card.get("limit_price"):
+            value = card["shares"] * float(card["limit_price"])
+            if value > max_order_usd():
+                raise ValueError(f"The size must be above $0 and at most ${max_order_usd():,.0f}.")
     card["version"] += 1
     card["confirm_by"] = None
     return save(card)
@@ -209,7 +232,13 @@ def review(card_id, version):
     if not trade.token_ready():
         raise ValueError("Today's trading token is missing. Use /token.")
     quote = trade.quote(card["ticker"])
-    value = card["amount_usd"] if card.get("amount_usd") is not None else card["shares"] * quote["price"]
+    if card.get("sell_all"):
+        card["shares"] = trade.holding_quantity(card["ticker"])
+        value = card["shares"] * quote["price"]
+    elif card.get("amount_usd") is not None:
+        value = card["amount_usd"]
+    else:
+        value = card["shares"] * quote["price"]
     if card["order_type"] == "LIMIT":
         value = card["shares"] * card["limit_price"]
     fees = estimate(value, card["side"], _plan())
@@ -341,9 +370,10 @@ def confirm(card_id, version, schedule_check=None, schedule_refresh=None):
     Send at most once. Returns (card, message).
     `schedule_check(card)` must succeed before a live send.
     """
-    card = load(card_id)
-    if not card:
+    stored = load(card_id)
+    if not stored:
         raise ValueError("That card was not found.")
+    card = dict(stored)
     if card["status"] != "ready":
         return card, f"This order is already {card['status']}."
     if int(card["version"]) != int(version):
@@ -357,25 +387,34 @@ def confirm(card_id, version, schedule_check=None, schedule_refresh=None):
     if not trade.token_ready():
         raise ValueError("Today's trading token is missing. Use /token.")
 
+    if card["side"] == "SELL":
+        held = trade.holding_quantity(card["ticker"])
+        if held <= 0:
+            raise ValueError("The live portfolio does not show enough shares to sell.")
+        if card.get("sell_all"):
+            card["shares"] = held
+            card["amount_usd"] = None
+        elif card.get("amount_usd") is not None:
+            live_value = held * trade.quote(card["ticker"])["price"]
+            if card["amount_usd"] > live_value:
+                raise ValueError("The live portfolio is worth less than this sell amount.")
+        elif (card.get("shares") or 0) > held:
+            raise ValueError("The live portfolio does not show enough shares to sell.")
+
     value = card["amount_usd"]
     if value is None:
         price = card["limit_price"] or trade.quote(card["ticker"])["price"]
-        value = card["shares"] * price
+        value = (card["shares"] or 0) * price
     if value > max_order_usd():
         raise ValueError(f"That is above your order limit of ${max_order_usd():,.0f}.")
     if card["order_type"] == "MARKET" and not trade.market_open():
         raise ValueError("The market is closed for market orders. Edit this into a limit order.")
-    if card["side"] == "SELL":
-        held = trade.holding_quantity(card["ticker"])
-        need = card["shares"] or 0
-        if held <= 0 or (need and need > held + 1e-9):
-            raise ValueError("The live portfolio does not show enough shares to sell.")
 
     if not orders_enabled():
         return card, "Orders are switched off. Nothing was sent."
 
     sending = dict(card, status="sending", sent_at=int(time.time()))
-    if not user_store().compare_and_write(_name(card_id), card, sending):
+    if not user_store().compare_and_write(_name(card_id), stored, sending):
         current = load(card_id)
         return current, f"This order is already {current['status']}."
 
@@ -392,7 +431,9 @@ def confirm(card_id, version, schedule_check=None, schedule_refresh=None):
         "validity": "DAY",
         "remarks": card["id"],
     }
-    if card.get("amount_usd") is not None:
+    if card.get("sell_all"):
+        payload["quantity"] = card["shares"]
+    elif card.get("amount_usd") is not None:
         payload["amount"] = card["amount_usd"]
     else:
         payload["quantity"] = card["shares"]

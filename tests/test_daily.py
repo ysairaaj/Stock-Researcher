@@ -148,6 +148,44 @@ class DailyTest(WithYahoo):
         self.assertEqual(report["no_room"], 1)
         self.assertIn("leave no room", report["text"])
 
+    def test_held_stocks_near_support_are_sized_and_a_cash_cut_is_named(self):
+        self.yahoo.frames["AAPL"] = bars(100.0, 101.0)
+
+        def structure(ticker):
+            return {"supports": [{"price": 98.0, "strength": "STRONG"}], "resistance": []}
+
+        plan = {"decision": "reduce", "position_value": 200.0, "stop_loss": 85.0,
+                "target_price": 130.0, "constraints_applied": ["cash"]}
+        with mock.patch.object(daily, "plan_trade", return_value=plan) as planned:
+            report = self.run_daily(users=(local.ALICE,), structure=structure)[local.ALICE]
+        planned.assert_called()
+        buy = next(item for item in report["opportunities"] if item["kind"] == "near_support")
+        self.assertEqual((buy["ticker"], buy["held"], buy["cash_cut"], buy["amount_usd"]),
+                         ("AAPL", True, True, 200.0))
+        self.assertIn("Cash cut the size", report["text"])
+
+    def test_a_30_percent_gain_sells_half_the_position_including_fractions(self):
+        self.yahoo.frames["AAPL"] = bars(100.0, 130.0)
+        report = self.run_daily(users=(local.ALICE,))[local.ALICE]
+        sell = next(item for item in report["opportunities"] if item["kind"] == "take_profit")
+        self.assertEqual((sell["ticker"], sell["amount_usd"], sell["avg_price"], sell["sell_all"]),
+                         ("AAPL", 130.0, 100.0, False))
+        self.assertIn("Sell card: $130.00 of 2 shares", report["text"])
+
+        half = daily._take_profit({"ticker": "AAPL", "avg_price": 100.0, "quantity": 2.5,
+                                   "current_price": 130.0}, failed=set())
+        self.assertEqual(half["amount_usd"], 162.5)
+        whole = daily._take_profit({"ticker": "AAPL", "avg_price": 100.0, "quantity": 1.0,
+                                    "current_price": 130.0}, failed=set())
+        self.assertEqual((whole["shares"], whole["sell_all"], whole["amount_usd"]), (1.0, True, None))
+        tiny = daily._take_profit({"ticker": "AAPL", "avg_price": 100.0, "quantity": 0.67458,
+                                   "current_price": 130.0}, failed=set())
+        self.assertEqual((tiny["shares"], tiny["sell_all"]), (0.67458, True))
+
+        self.yahoo.frames["AAPL"] = bars(100.0, 129.0)
+        report = self.run_daily(users=(local.ALICE,))[local.ALICE]
+        self.assertFalse(any(item["kind"] == "take_profit" for item in report["opportunities"]))
+
     def test_top_positions_total_is_computed_by_code(self):
         with user_context(local.ALICE):
             concentration = get_portfolio_snapshot()["concentration"]
