@@ -8,6 +8,11 @@
   "session": {
     "max_chars": 24000
   },
+  "storage": {
+    "table": "stock-researcher",
+    "region": "ap-south-1",
+    "key_parameter": "/stock-researcher/encryption-key"
+  },
   "model": {
     "composer": "composer-2.5",
     "composer_fast": false

@@ -59,8 +59,8 @@ def _risk_setting(name):
 
 def connect_broker(broker="indmoney"):
     """
-    Run the broker's login flow (opens the browser the first time). Tokens are
-    cached locally; later calls are silent.
+    The agent's view of signing in. Signing in needs the user, so this only
+    reports the state and says what to tell them.
     """
     print(f"[tools] connect_broker called with broker={broker}")
 
@@ -71,13 +71,28 @@ def connect_broker(broker="indmoney"):
 
     results = {}
     for adapter in adapters:
-        try:
-            info = adapter.connect()
-            results[adapter.name] = {"connected": True, **{k: v for k, v in info.items() if k != "tools"}}
-        except Exception as e:
-            results[adapter.name] = {"connected": False, "error": str(e)}
+        if adapter.is_connected():
+            results[adapter.name] = {"connected": True}
+        else:
+            results[adapter.name] = {"connected": False, "next_step": "Ask the user to type /connect"}
 
     return {"brokers": results}
+
+
+def start_broker_login(broker="indmoney"):
+    """The sign-in link for the current user."""
+    return get_adapters(broker)[0].start_login()
+
+
+def finish_broker_login(redirect_url, broker="indmoney"):
+    get_adapters(broker)[0].finish_login(redirect_url)
+    # Cached holdings may belong to the account used before.
+    user_store().delete(CACHE_FILE)
+
+
+def disconnect_broker(broker="indmoney"):
+    get_adapters(broker)[0].disconnect()
+    user_store().delete(CACHE_FILE)
 
 
 def broker_status():
@@ -125,7 +140,7 @@ def fetch_holdings(broker="all", market=DEFAULT_MARKET, refresh=False):
             warnings.append(f"{adapter.name} does not support market {market}; skipped")
             continue
         if not adapter.is_connected():
-            warnings.append(f"{adapter.name} not connected; call connect_broker('{adapter.name}')")
+            warnings.append(f"{adapter.name} not connected; ask the user to type /connect")
             continue
 
         try:
@@ -162,7 +177,7 @@ def fetch_holdings(broker="all", market=DEFAULT_MARKET, refresh=False):
     if not brokers_used:
         return {
             "error": "no_broker_connected",
-            "message": "No connected broker returned holdings. Call connect_broker first.",
+            "message": "No connected broker returned holdings. Ask the user to type /connect.",
             "warnings": warnings,
             "available_brokers": available_brokers(),
         }

@@ -12,3 +12,8 @@ mcp>=2.0
 
 # Composer model through the Cursor SDK (LLM_PROVIDER=composer)
 cursor-sdk>=1.7.0
+
+# Cloud storage (STORAGE_BACKEND=dynamodb). [crt] lets boto3 use `aws login`.
+boto3>=1.41
+botocore[crt]
+cryptography>=42

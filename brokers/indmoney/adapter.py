@@ -23,7 +23,7 @@ derived from the holdings (market_value / current_value_usd).
 from datetime import datetime, timezone
 
 from brokers.base import Holding
-from brokers.indmoney import client
+from brokers.indmoney import client, oauth
 
 
 US_HOLDINGS_ASSET_TYPE = "US_STOCK"
@@ -48,10 +48,16 @@ class IndmoneyAdapter:
     # ----- connection -----
 
     def is_connected(self):
-        return client.is_connected(self.user_id)
+        return oauth.is_connected(self.user_id)
 
-    def connect(self):
-        return client.connect(self.user_id)
+    def start_login(self):
+        return oauth.start_login(self.user_id)
+
+    def finish_login(self, redirect_url):
+        oauth.finish_login(self.user_id, redirect_url)
+
+    def disconnect(self):
+        oauth.disconnect(self.user_id)
 
     # ----- holdings -----
 

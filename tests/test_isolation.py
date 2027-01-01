@@ -23,6 +23,7 @@ from agent.strategy_engine import get_strategy, set_strategy
 from agent.tool_registry import TOOLS
 from brokers.base import Holding
 from storage import user_store
+from storage.local import LocalStorage
 from tools.holdings_aggregator import fetch_watchlist, get_portfolio_snapshot
 from tools.portfolio_history import get_portfolio_history
 from tools.trade_planner import get_risk_settings, set_risk_settings
@@ -53,13 +54,18 @@ class FakeBroker:
 
 
 class TempMemory(unittest.TestCase):
-    """Each test gets an empty memory/ folder and the fake broker."""
+    """Each test gets empty storage and the fake broker."""
+
+    def make_backend(self):
+        return LocalStorage()
 
     def setUp(self):
         self.old_cwd = os.getcwd()
         self.workdir = tempfile.mkdtemp()
         os.chdir(self.workdir)
+        backend = self.make_backend()
         patches = [
+            mock.patch("storage.store.get_backend", return_value=backend),
             mock.patch.dict(registry.BROKERS, {"indmoney": FakeBroker}, clear=True),
             redirect_stdout(io.StringIO()),
         ]
@@ -133,9 +139,10 @@ class IsolationTest(TempMemory):
                 for name in ("../x", "/etc/passwd", f"a/../../{ALICE}/conversation.json"):
                     with self.assertRaises(ValueError):
                         user_store().read_json(name)
-        with user_context(LOCAL_USER):  # whose folder contains everyone else's
-            with self.assertRaises(ValueError):
-                user_store().read_json(f"Users/{ALICE}/conversation.json")
+
+    def test_local_user_cannot_read_the_folder_holding_the_others(self):
+        with user_context(LOCAL_USER), self.assertRaises(ValueError):
+            LocalStorage().read_json(LOCAL_USER, f"Users/{ALICE}/conversation.json")
 
     def test_no_user_means_no_data(self):
         for call in (load_conversation, get_risk_settings, get_portfolio_snapshot, registry.get_adapters):

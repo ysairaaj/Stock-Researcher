@@ -1,0 +1,163 @@
+"""
+DynamoDB, for the deployed bot.
+
+One table. The partition key is the user, the sort key is the storage name, so a
+query can only ever return one user's items. Every value is compressed and
+encrypted, and tied to its key: copied to another user's item, it will not open.
+"""
+import base64
+import json
+import os
+import secrets
+import time
+import zlib
+from contextlib import contextmanager
+from datetime import datetime, timezone
+
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+from storage.base import check_user_id, split_name
+
+NONCE_BYTES = 12
+# Longer than any request made while holding a lock.
+LOCK_SECONDS = 60
+LOCK_WAIT_SECONDS = 70
+
+
+class DynamoStorage:
+    def __init__(self, table, key):
+        """`table` is a boto3 Table resource; `key` is 32 bytes."""
+        self.table = table
+        self._cipher = AESGCM(key)
+
+    @classmethod
+    def from_aws(cls, table_name, region, key_parameter):
+        import boto3
+
+        session = boto3.session.Session(region_name=region)
+        value = session.client("ssm").get_parameter(Name=key_parameter, WithDecryption=True)
+        key = base64.b64decode(value["Parameter"]["Value"])
+        return cls(session.resource("dynamodb").Table(table_name), key)
+
+    # ----- keys and encryption -----
+
+    def _key(self, user_id, name):
+        check_user_id(user_id)
+        split_name(name)
+        return {"pk": f"USER#{user_id}", "sk": name}
+
+    def _seal(self, key, text):
+        nonce = os.urandom(NONCE_BYTES)
+        bound_to = f"{key['pk']}|{key['sk']}".encode()
+        return nonce + self._cipher.encrypt(nonce, zlib.compress(text.encode()), bound_to)
+
+    def _open(self, item):
+        blob = bytes(item["body"])
+        bound_to = f"{item['pk']}|{item['sk']}".encode()
+        plain = self._cipher.decrypt(blob[:NONCE_BYTES], blob[NONCE_BYTES:], bound_to)
+        return zlib.decompress(plain).decode()
+
+    def _query(self, pk, prefix, newest_first=False, limit=None):
+        from boto3.dynamodb.conditions import Key
+
+        args = {
+            "KeyConditionExpression": Key("pk").eq(pk) & Key("sk").begins_with(prefix),
+            "ScanIndexForward": not newest_first,
+            "ConsistentRead": True,
+        }
+        items = []
+        while True:
+            if limit is not None:
+                args["Limit"] = limit - len(items)
+            page = self.table.query(**args)
+            items.extend(page["Items"])
+            start = page.get("LastEvaluatedKey")
+            if not start or (limit is not None and len(items) >= limit):
+                return items
+            args["ExclusiveStartKey"] = start
+
+    # ----- values -----
+
+    def read_text(self, user_id, name, default=None):
+        item = self.table.get_item(Key=self._key(user_id, name), ConsistentRead=True).get("Item")
+        return default if item is None else self._open(item)
+
+    def write_text(self, user_id, name, text):
+        key = self._key(user_id, name)
+        self.table.put_item(Item={**key, "body": self._seal(key, text)})
+
+    def read_json(self, user_id, name, default=None):
+        text = self.read_text(user_id, name)
+        return default if text is None else json.loads(text)
+
+    def write_json(self, user_id, name, data):
+        self.write_text(user_id, name, json.dumps(data, default=str))
+
+    def exists(self, user_id, name):
+        return "Item" in self.table.get_item(Key=self._key(user_id, name), ConsistentRead=True)
+
+    def delete(self, user_id, name):
+        key = self._key(user_id, name)
+        self.table.delete_item(Key=key)
+        for item in self._query(key["pk"], f"{name}#"):
+            self.table.delete_item(Key={"pk": item["pk"], "sk": item["sk"]})
+
+    def list_names(self, user_id, prefix):
+        pk = self._key(user_id, prefix)["pk"]
+        start = f"{prefix}/"
+        return [
+            item["sk"] for item in self._query(pk, start)
+            if "/" not in item["sk"][len(start):] and "#" not in item["sk"]
+        ]
+
+    # ----- events: one item each, ordered by time -----
+
+    def append_event(self, user_id, name, event):
+        key = self._key(user_id, name)
+        stamp = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+        key["sk"] = f"{name}#{stamp}#{secrets.token_hex(4)}"
+        self.table.put_item(Item={**key, "body": self._seal(key, json.dumps(event, default=str))})
+
+    def read_events(self, user_id, name, limit=None):
+        """The newest `limit` events, oldest first; all of them when None."""
+        pk = self._key(user_id, name)["pk"]
+        if limit is not None:
+            limit = max(1, int(limit))
+        items = self._query(pk, f"{name}#", newest_first=True, limit=limit)
+        return [json.loads(self._open(item)) for item in reversed(items)]
+
+    # ----- lock -----
+
+    @contextmanager
+    def lock(self, user_id, name):
+        """Only one holder at a time. A crashed holder's lock expires."""
+        key = self._key(user_id, name)
+        key["sk"] = f"lock#{name}"
+        owner = secrets.token_hex(8)
+        failed = self.table.meta.client.exceptions.ConditionalCheckFailedException
+        deadline = time.time() + LOCK_WAIT_SECONDS
+        while True:
+            now = int(time.time())
+            try:
+                self.table.put_item(
+                    Item={**key, "owner": owner, "expires_at": now + LOCK_SECONDS},
+                    ConditionExpression="attribute_not_exists(pk) OR expires_at < :now",
+                    ExpressionAttributeValues={":now": now},
+                )
+                break
+            except failed:
+                if time.time() > deadline:
+                    raise TimeoutError(f"could not lock {name}")
+                time.sleep(0.5)
+        try:
+            yield
+        finally:
+            try:
+                self.table.delete_item(
+                    Key=key,
+                    ConditionExpression="#owner = :owner",
+                    ExpressionAttributeNames={"#owner": "owner"},
+                    ExpressionAttributeValues={":owner": owner},
+                )
+            except failed:
+                pass  # expired and taken over by someone else
