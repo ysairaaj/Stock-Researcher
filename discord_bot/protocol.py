@@ -17,6 +17,7 @@ MODAL_SUBMIT = 5
 PONG = 1
 MESSAGE = 4
 DEFERRED_MESSAGE = 5
+DEFERRED_UPDATE = 6  # button or edit popup: update the card already on screen
 MODAL = 9
 
 ONLY_YOU = 64  # message flag

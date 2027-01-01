@@ -115,7 +115,8 @@ def card_text(card):
 
 
 def card_buttons(card):
-    edit = ".".join([
+    # Pipes, not dots: dollar amounts and limit prices contain dots.
+    edit = "|".join([
         "edit", card["id"], str(card["version"]),
         "m" if card.get("amount_usd") is not None else "q",
         str(card["amount_usd"] if card.get("amount_usd") is not None else card["shares"]),

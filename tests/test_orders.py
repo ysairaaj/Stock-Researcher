@@ -122,6 +122,12 @@ class OrderTest(local.TempMemory):
         self.assertEqual(checked["status"], "placed")
         self.assertEqual(len(self.broker.placed), 1)
 
+    def test_edit_button_keeps_prices_with_dots(self):
+        with user_context(local.ALICE):
+            card = cards.create_card("AAPL", "BUY", "LIMIT", shares=1, limit_price=10.5)
+        custom_id = cards.card_buttons(card)[0]["components"][1]["custom_id"]
+        self.assertEqual(custom_id.split("|"), ["edit", card["id"], "1", "q", "1.0", "10.5"])
+
     def test_edit_invalidates_the_old_confirm_button(self):
         card = self.ready_buy()
         with user_context(local.ALICE):

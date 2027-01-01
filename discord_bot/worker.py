@@ -231,7 +231,11 @@ def _button(custom_id, reply):
             dismiss(parts[1], parts[2])
             reply.answer("Dismissed.")
         elif action == "cancel":
-            reply.answer("Cancelled. Nothing was sent.")
+            card = load(parts[1])
+            if card and card["status"] == "ready":
+                reply.answer(card_text(card), card_buttons(card))
+            else:
+                reply.answer("Cancelled. Nothing was sent.")
         elif action == "confirm":
             card, message = confirm(parts[1], parts[2], schedule_check=_schedule_check)
             reply.answer(message)
@@ -241,7 +245,11 @@ def _button(custom_id, reply):
         else:
             reply.answer("That button no longer works.")
     except ValueError as e:
-        reply.answer(str(e))
+        card = load(parts[1]) if len(parts) > 1 else None
+        if card and card.get("status") == "ready":
+            reply.answer(f"{card_text(card)}\n\n{e}", card_buttons(card))
+        else:
+            reply.answer(str(e))
 
 
 def _schedule_check(card):

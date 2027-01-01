@@ -40,7 +40,7 @@ def _popup(custom_id, title, field, label, value=None, required=True):
 
 def _edit_popup(custom_id):
     """Prefill from the button itself. The front still does not read the database."""
-    parts = custom_id.split(".")
+    parts = custom_id.split("|") if "|" in custom_id else custom_id.split(".")
     if len(parts) != 6:
         return _message("That card can no longer be edited.")
     _, card_id, version, kind, size, price = parts
@@ -80,14 +80,15 @@ def respond(interaction, is_approved, start_worker):
         popup = POPUPS.get(custom_id)
         if popup:
             return _popup(*popup)
-        if custom_id.startswith("edit."):
+        if custom_id.startswith("edit|") or custom_id.startswith("edit."):
             return _edit_popup(custom_id)
         try:
             start_worker()
         except Exception as e:
             print(f"[front] could not start the worker: {type(e).__name__}: {e}")
             return _message("I could not start on that. Please try again.")
-        return {"type": protocol.DEFERRED_MESSAGE}
+        # Update the card in place. A new "thinking..." message would leave the old buttons live.
+        return {"type": protocol.DEFERRED_UPDATE}
 
     if kind in (protocol.COMMAND, protocol.MODAL_SUBMIT):
         try:
@@ -95,6 +96,9 @@ def respond(interaction, is_approved, start_worker):
         except Exception as e:
             print(f"[front] could not start the worker: {type(e).__name__}: {e}")
             return _message("I could not start on that. Please try again.")
+        custom_id = (interaction.get("data") or {}).get("custom_id") or ""
+        if kind == protocol.MODAL_SUBMIT and custom_id.startswith("edit_modal."):
+            return {"type": protocol.DEFERRED_UPDATE}
         return {"type": protocol.DEFERRED_MESSAGE}
 
     return _message("I don't know how to handle that.")
