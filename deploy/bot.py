@@ -132,10 +132,14 @@ def _function(account, name, memory, timeout, environment, code, create_only):
         aws("lambda", "update-function-configuration", "--function-name", name, *settings)
         aws("lambda", "wait", "function-updated-v2", "--function-name", name)
     else:
+        # create-function takes a container image as --code ImageUri=..., not --image-uri.
+        create_code = code
+        if code[:1] == ["--image-uri"]:
+            create_code = ["--code", f"ImageUri={code[1]}"]
         # A new role takes a few seconds before Lambda can use it.
         for _ in range(12):
             p = aws("lambda", "create-function", "--function-name", name, "--architectures", "arm64",
-                    "--role", f"arn:aws:iam::{account}:role/{name}", *settings, *code, *create_only,
+                    "--role", f"arn:aws:iam::{account}:role/{name}", *settings, *create_code, *create_only,
                     check=False)
             if p.returncode == 0:
                 break
