@@ -7,6 +7,7 @@ Create the AWS resources, using the signed-in AWS CLI.
     python deploy/deploy.py remove-bot       # removes the bot, keeps stored data
     python deploy/deploy.py approve <id>     # let a Discord user use the bot
     python deploy/deploy.py unapprove <id>
+    python deploy/deploy.py daily             # run the morning job now
 
 Names and region come from config/settings.json.
 """
@@ -81,7 +82,7 @@ def remove_storage():
 
 def main():
     command = " ".join(sys.argv[1:])
-    if command.startswith(("bot", "remove-bot", "approve ", "unapprove ")):
+    if command.startswith(("bot", "remove-bot", "approve ", "unapprove ", "daily")):
         import bot
 
         if command == "bot":
@@ -90,6 +91,8 @@ def main():
             bot.deploy()
         elif command == "remove-bot":
             bot.remove()
+        elif command == "daily":
+            bot.run_daily_now()
         elif len(sys.argv) == 3 and sys.argv[1] in ("approve", "unapprove"):
             bot.set_approved(sys.argv[2], sys.argv[1] == "approve")
         else:

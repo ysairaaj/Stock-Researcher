@@ -19,11 +19,15 @@
     "name": "stock-researcher",
     "approved_parameter": "/stock-researcher/approved-users",
     "cursor_key_parameter": "/stock-researcher/cursor-api-key",
+    "bot_token_parameter": "/stock-researcher/discord-bot-token",
     "worker_memory_mb": 1024,
     "worker_timeout_seconds": 900
   },
   "daily": {
-    "max_parallel_downloads": 8
+    "max_parallel_downloads": 8,
+    "hour": 7,
+    "minute": 30,
+    "summary_days": ["tue", "wed", "thu", "fri", "sat"]
   },
   "session": {
     "max_chars": 24000

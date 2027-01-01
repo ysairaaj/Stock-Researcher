@@ -205,6 +205,7 @@ def deploy():
             sys.exit("Approve yourself first: python deploy/deploy.py approve <your Discord ID>")
         set_approved(application["owner"]["id"], True)
     _put_parameter(BOT["cursor_key_parameter"], cursor_key, secret=True)
+    _put_parameter(BOT["bot_token_parameter"], token, secret=True)
 
     image = _push_image(account)
 
@@ -216,7 +217,8 @@ def deploy():
         _allow(["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:DeleteItem", "dynamodb:Query"],
                f"arn:aws:dynamodb:{REGION}:{account}:table/{STORAGE['table']}"),
         _allow(["ssm:GetParameter"], parameter(STORAGE["key_parameter"]),
-               parameter(BOT["approved_parameter"]), parameter(BOT["cursor_key_parameter"])),
+               parameter(BOT["approved_parameter"]), parameter(BOT["cursor_key_parameter"]),
+               parameter(BOT["bot_token_parameter"])),
     ])
     _function(account, WORKER, BOT["worker_memory_mb"], BOT["worker_timeout_seconds"],
               {"DISCORD_PUBLIC_KEY": public_key, "STORAGE_BACKEND": "dynamodb", "LLM_PROVIDER": "composer"},
@@ -252,9 +254,82 @@ def deploy():
     else:
         sys.exit(f"Discord could not use {url} ({r.status_code}): {r.text[:500]}")
 
+    print("Setting up the morning schedule...")
+    _schedule(account, worker_arn)
+
     print("\nDeployed. If the bot is not in your server yet, add it with this link:\n"
           f"https://discord.com/oauth2/authorize?client_id={app_id}"
           "&scope=bot+applications.commands&integration_type=0")
+
+
+SCHEDULE = f"{NAME}-daily"
+SCHEDULER_ROLE = f"{NAME}-scheduler"
+
+
+def _schedule(account, worker_arn):
+    """7:30 IST every day. Safe to repeat: creates or updates the same schedule."""
+    daily = config.section("daily")
+    timezone = config.get("timezone", "name")
+    hour, minute = int(daily["hour"]), int(daily["minute"])
+    expression = f"cron({minute} {hour} * * ? *)"
+
+    trust = {"Version": "2012-10-17", "Statement": [{
+        "Effect": "Allow",
+        "Principal": {"Service": "scheduler.amazonaws.com"},
+        "Action": "sts:AssumeRole",
+        "Condition": {"StringEquals": {"aws:SourceAccount": account}},
+    }]}
+    if not _exists("iam", "get-role", "--role-name", SCHEDULER_ROLE):
+        aws("iam", "create-role", "--role-name", SCHEDULER_ROLE,
+            "--assume-role-policy-document", json.dumps(trust))
+    aws("iam", "put-role-policy", "--role-name", SCHEDULER_ROLE, "--policy-name", "invoke",
+        "--policy-document", json.dumps({
+            "Version": "2012-10-17",
+            "Statement": [_allow(["lambda:InvokeFunction"], worker_arn)],
+        }))
+
+    schedule_arn = f"arn:aws:scheduler:{REGION}:{account}:schedule/default/{SCHEDULE}"
+    p = aws("lambda", "add-permission", "--function-name", WORKER, "--statement-id", "daily-schedule",
+            "--action", "lambda:InvokeFunction", "--principal", "scheduler.amazonaws.com",
+            "--source-arn", schedule_arn, check=False)
+    if p.returncode and "ResourceConflictException" not in p.stderr:
+        sys.exit(f"add-permission failed:\n{p.stderr.strip()}")
+
+    target = {
+        "Arn": worker_arn,
+        "RoleArn": f"arn:aws:iam::{account}:role/{SCHEDULER_ROLE}",
+        "Input": json.dumps({"job": "daily"}),
+        # The job itself is safe to repeat; one retry covers a brief outage.
+        "RetryPolicy": {"MaximumRetryAttempts": 1, "MaximumEventAgeInSeconds": 3600},
+    }
+    args = [
+        "--name", SCHEDULE,
+        "--schedule-expression", expression,
+        "--schedule-expression-timezone", timezone,
+        "--flexible-time-window", json.dumps({"Mode": "OFF"}),
+        "--target", json.dumps(target),
+        "--state", "ENABLED",
+    ]
+    if _exists("scheduler", "get-schedule", "--name", SCHEDULE):
+        aws("scheduler", "update-schedule", *args)
+    else:
+        # A new role can take a few seconds to be usable.
+        for _ in range(8):
+            created = aws("scheduler", "create-schedule", *args, check=False)
+            if created.returncode == 0:
+                break
+            time.sleep(5)
+        else:
+            sys.exit(f"create-schedule failed:\n{created.stderr.strip()}")
+    print(f"Morning run scheduled for {hour:02d}:{minute:02d} {timezone}.")
+
+
+def run_daily_now():
+    """Start the morning job once, without waiting for 7:30."""
+    aws("lambda", "invoke", "--function-name", WORKER, "--invocation-type", "Event",
+        "--cli-binary-format", "raw-in-base64-out",
+        "--payload", json.dumps({"job": "daily"}), "/dev/null")
+    print("Morning job started. The summary should arrive in Discord shortly.")
 
 
 # ---------------------------------------------------------------------------
@@ -263,7 +338,10 @@ def deploy():
 
 def remove():
     """Everything the bot added; stored data and the encryption key stay."""
-    steps = [("lambda", "delete-function-url-config", "--function-name", FRONT)]
+    steps = [
+        ("scheduler", "delete-schedule", "--name", SCHEDULE),
+        ("lambda", "delete-function-url-config", "--function-name", FRONT),
+    ]
     for name in (FRONT, WORKER):
         steps += [
             ("lambda", "delete-function", "--function-name", name),
@@ -276,6 +354,9 @@ def remove():
         ("ecr", "delete-repository", "--repository-name", NAME, "--force"),
         ("ssm", "delete-parameter", "--name", BOT["approved_parameter"]),
         ("ssm", "delete-parameter", "--name", BOT["cursor_key_parameter"]),
+        ("ssm", "delete-parameter", "--name", BOT["bot_token_parameter"]),
+        ("iam", "delete-role-policy", "--role-name", SCHEDULER_ROLE, "--policy-name", "invoke"),
+        ("iam", "delete-role", "--role-name", SCHEDULER_ROLE),
     ]
     for args in steps:
         p = aws(*args, check=False)

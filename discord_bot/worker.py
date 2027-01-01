@@ -277,11 +277,37 @@ def _stop(signum, frame):
     raise OutOfTime()
 
 
+def _bot_token():
+    if os.environ.get("DISCORD_BOT_TOKEN"):
+        return os.environ["DISCORD_BOT_TOKEN"]
+    import boto3
+
+    value = boto3.client("ssm").get_parameter(
+        Name=config.get("bot", "bot_token_parameter"), WithDecryption=True)
+    os.environ["DISCORD_BOT_TOKEN"] = value["Parameter"]["Value"]
+    return os.environ["DISCORD_BOT_TOKEN"]
+
+
+def run_morning():
+    """The scheduled daily job. Safe to run twice."""
+    from discord_bot.dm import send_dm
+    from jobs.morning import deliver
+
+    token = _bot_token()
+    approved = _approved()
+    with _quiet():
+        outcome = deliver(sorted(approved), lambda user_id, text: send_dm(token, user_id, text))
+    log.info("morning run: %s", outcome)
+    return outcome
+
+
 def handler(event, context):
-    _load_secrets()
     signal.signal(signal.SIGALRM, _stop)
     signal.alarm(max(1, int(context.get_remaining_time_in_millis() / 1000) - STOP_EARLY_SECONDS))
     try:
+        if isinstance(event, dict) and event.get("job") == "daily":
+            return run_morning()
+        _load_secrets()
         handle(event, _approved())
     finally:
         signal.alarm(0)

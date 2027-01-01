@@ -215,6 +215,8 @@ python -m jobs.daily
 
 Refreshes the shared price cache (used by all analysis for 24 hours), saves a portfolio snapshot and prints a summary with any opportunities. No model is used. `python -m tools.upload_history --user <id>` copies your local history to DynamoDB.
 
+When deployed, the same job runs at 7:30 AM IST. Prices refresh every day; the summary is sent on Discord Tuesday to Saturday. `python deploy/deploy.py daily` runs it now.
+
 ---
 
 # Local LLM Integration
