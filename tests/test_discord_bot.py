@@ -103,6 +103,14 @@ class FrontTest(WithKey):
         _, body = self.call(interaction(kind=3, custom_id="reply"))
         self.assertEqual((body["type"], body["data"]["custom_id"]), (9, "ask_modal"))
         self.assertEqual(self.started, [])
+        _, body = self.call(interaction(kind=3, custom_id="token_paste"))
+        self.assertEqual((body["type"], body["data"]["custom_id"]), (9, "token_modal"))
+        self.assertEqual(self.started, [])
+
+    def test_token_command_is_deferred_so_the_worker_can_show_the_page(self):
+        status, body = self.call(command("token"))
+        self.assertEqual(body, {"type": 5})
+        self.assertEqual(json.loads(self.started[0]["body"])["data"]["name"], "token")
 
     def test_edit_opens_a_popup_even_when_the_price_has_a_dot(self):
         _, body = self.call(interaction(kind=3, custom_id="edit|abcd|1|q|1.0|10.5"))
@@ -169,6 +177,14 @@ class WorkerTest(WithKey, local.TempMemory):
         with user_context(ALICE):
             user_store().claim("busy", 60)
         self.assertIn("still working", self.send(command("ask", question="x")).text)
+
+    def test_token_command_opens_the_page_and_asks_for_a_paste(self):
+        reply = self.send(command("token"))
+        self.assertIn("Open token page", reply.text)
+        self.assertIn("Paste token", reply.text)
+        buttons = reply.sent[-1][1][0]["components"]
+        self.assertEqual(buttons[0]["url"], worker.TOKEN_PAGE)
+        self.assertEqual(buttons[1]["custom_id"], "token_paste")
 
     def test_settings_stay_within_the_ceiling(self):
         self.assertIn("at most", self.send(command("settings", id="1", max_order_usd=50000)).text)

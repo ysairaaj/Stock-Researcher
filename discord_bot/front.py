@@ -19,6 +19,7 @@ APPROVED_CACHE_SECONDS = 60
 POPUPS = {
     "reply": ("ask_modal", "Continue the conversation", "question", "Your message"),
     "connect_paste": ("connect_modal", "Connect INDmoney", "address", "Address of the page that failed to load"),
+    "token_paste": ("token_modal", "Today's trading token", "token", "Paste the token you copied"),
 }
 
 _approved = {"ids": set(), "at": 0.0}
@@ -71,9 +72,6 @@ def respond(interaction, is_approved, start_worker):
         return _message(f"You are not approved to use this bot. Your Discord ID is {asker}.")
     if interaction.get("guild_id"):
         return _message("I only work in direct messages.")
-
-    if kind == protocol.COMMAND and (interaction.get("data") or {}).get("name") == "token":
-        return _popup("token_modal", "Today's trading token", "token", "Paste today's INDstocks token")
 
     if kind == protocol.BUTTON:
         custom_id = (interaction.get("data") or {}).get("custom_id") or ""

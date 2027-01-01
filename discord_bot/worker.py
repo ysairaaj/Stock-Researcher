@@ -135,6 +135,30 @@ def _ask(question, reply):
         store.release("busy")
 
 
+TOKEN_PAGE = "https://indstocks.com/app/api-trading/access-tokens"
+
+
+def _token_buttons():
+    return [{"type": 1, "components": [
+        {"type": 2, "style": 5, "label": "Open token page", "url": TOKEN_PAGE},
+        {"type": 2, "style": 1, "label": "Paste token", "custom_id": "token_paste"},
+    ]}]
+
+
+def _token_prompt():
+    return (
+        "**Today's trading token**\n"
+        "INDstocks needs a new token each day. It expires at 7:00 AM IST.\n"
+        "1. Tap **Open token page** and log in if asked.\n"
+        "2. Generate the access token and copy it.\n"
+        "3. Come back here, tap **Paste token**, and paste it."
+    )
+
+
+def _needs_token(text):
+    return "trading token" in str(text).lower()
+
+
 def _connect(reply):
     link = start_broker_login()
     buttons = [{"type": 2, "style": 1, "label": "Paste address", "custom_id": "connect_paste"}]
@@ -263,12 +287,17 @@ def _button(custom_id, reply):
             reply.answer("That button no longer works.")
     except ValueError as e:
         card = load(parts[1]) if len(parts) > 1 else None
+        extra = _token_buttons() if _needs_token(e) else None
+        note = f"{e}\n\n{_token_prompt()}" if extra else str(e)
         if card and card.get("status") == "ready":
-            reply.answer(f"{card_text(card)}\n\n{e}", card_buttons(card))
+            buttons = card_buttons(card)
+            if extra:
+                buttons = extra + buttons
+            reply.answer(f"{card_text(card)}\n\n{note}", buttons)
         elif card:
-            reply.answer(str(e), placed_buttons(card))
+            reply.answer(note, extra or placed_buttons(card))
         else:
-            reply.answer(str(e))
+            reply.answer(note, extra)
 
 
 def _schedule_refresh(card):
@@ -341,7 +370,7 @@ def dispatch(interaction, reply):
             try:
                 IndstocksTrading(current_user()).save_token(fields.get("token", ""))
             except TradingError as e:
-                reply.answer(str(e))
+                reply.answer(f"{e}\n\n{_token_prompt()}", _token_buttons())
                 return
             reply.answer("Trading token saved. It expires at 7:00 AM IST.")
         elif custom.startswith("edit_modal."):
@@ -371,6 +400,8 @@ def dispatch(interaction, reply):
         _ask(str(options.get("question", "")).strip(), reply)
     elif name == "research":
         _ask("Analyze my portfolio", reply)
+    elif name == "token":
+        reply.answer(_token_prompt(), _token_buttons())
     elif name == "connect":
         _connect(reply)
     elif name == "disconnect":
