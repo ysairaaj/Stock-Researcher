@@ -3,6 +3,10 @@ Create the AWS resources, using the signed-in AWS CLI.
 
     python deploy/deploy.py storage          # table and encryption key (safe to repeat)
     python deploy/deploy.py remove-storage   # deletes both, and all stored data
+    python deploy/deploy.py bot              # the Discord bot (safe to repeat; ships current code)
+    python deploy/deploy.py remove-bot       # removes the bot, keeps stored data
+    python deploy/deploy.py approve <id>     # let a Discord user use the bot
+    python deploy/deploy.py unapprove <id>
 
 Names and region come from config/settings.json.
 """
@@ -77,7 +81,20 @@ def remove_storage():
 
 def main():
     command = " ".join(sys.argv[1:])
-    if command == "storage":
+    if command.startswith(("bot", "remove-bot", "approve ", "unapprove ")):
+        import bot
+
+        if command == "bot":
+            create_table()
+            create_key()
+            bot.deploy()
+        elif command == "remove-bot":
+            bot.remove()
+        elif len(sys.argv) == 3 and sys.argv[1] in ("approve", "unapprove"):
+            bot.set_approved(sys.argv[2], sys.argv[1] == "approve")
+        else:
+            sys.exit(__doc__)
+    elif command == "storage":
         create_table()
         create_key()
     elif command == "remove-storage":

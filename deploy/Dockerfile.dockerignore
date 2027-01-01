@@ -1,0 +1,13 @@
+# Only code goes into the image: never .env or memory/.
+**
+!requirements.txt
+!agent
+!brokers
+!config
+!discord_bot
+!jobs
+!storage
+!tools
+**/__pycache__
+**/.env
+**/.DS_Store

@@ -144,7 +144,29 @@ class DynamoStorage:
         items = self._query(pk, f"{name}#", newest_first=True, limit=limit)
         return [json.loads(self._open(item)) for item in reversed(items)]
 
-    # ----- lock -----
+    # ----- claims and locks -----
+
+    def claim(self, user_id, name, seconds):
+        """The database deletes old claims itself (`expires_at`)."""
+        key = self._key(user_id, name)
+        key["sk"] = f"claim#{name}"
+        now = int(time.time())
+        try:
+            with self._io:
+                self.table.put_item(
+                    Item={**key, "expires_at": now + int(seconds)},
+                    ConditionExpression="attribute_not_exists(pk) OR expires_at < :now",
+                    ExpressionAttributeValues={":now": now},
+                )
+        except self.table.meta.client.exceptions.ConditionalCheckFailedException:
+            return False
+        return True
+
+    def release(self, user_id, name):
+        key = self._key(user_id, name)
+        key["sk"] = f"claim#{name}"
+        with self._io:
+            self.table.delete_item(Key=key)
 
     @contextmanager
     def lock(self, user_id, name):

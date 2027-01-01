@@ -7,7 +7,20 @@
     "stock_data": 24
   },
   "limits": {
-    "max_order_usd": 2000
+    "max_order_usd": 2000,
+    "max_order_usd_ceiling": 10000,
+    "daily_questions": 20,
+    "research_weight": 5
+  },
+  "timezone": {
+    "name": "Asia/Kolkata"
+  },
+  "bot": {
+    "name": "stock-researcher",
+    "approved_parameter": "/stock-researcher/approved-users",
+    "cursor_key_parameter": "/stock-researcher/cursor-api-key",
+    "worker_memory_mb": 1024,
+    "worker_timeout_seconds": 900
   },
   "daily": {
     "max_parallel_downloads": 8
