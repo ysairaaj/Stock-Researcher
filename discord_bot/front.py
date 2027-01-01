@@ -28,11 +28,35 @@ def _message(text):
     return {"type": protocol.MESSAGE, "data": {"content": text, "flags": protocol.ONLY_YOU}}
 
 
-def _popup(custom_id, title, field, label):
-    text_input = {"type": 4, "custom_id": field, "style": 2, "required": True, "max_length": 4000}
+def _popup(custom_id, title, field, label, value=None, required=True):
+    text_input = {"type": 4, "custom_id": field, "style": 1, "required": required, "max_length": 4000}
+    if value not in (None, ""):
+        text_input["value"] = str(value)[:4000]
     return {"type": protocol.MODAL, "data": {
         "custom_id": custom_id, "title": title,
         "components": [{"type": 18, "label": label, "component": text_input}],
+    }}
+
+
+def _edit_popup(custom_id):
+    """Prefill from the button itself. The front still does not read the database."""
+    parts = custom_id.split(".")
+    if len(parts) != 6:
+        return _message("That card can no longer be edited.")
+    _, card_id, version, kind, size, price = parts
+    size_label = "Dollar amount" if kind == "m" else "Shares"
+    fields = [
+        {"type": 18, "label": size_label, "component": {
+            "type": 4, "custom_id": "size", "style": 1, "required": True, "value": size, "max_length": 20}},
+    ]
+    if kind == "q":
+        fields.append({"type": 18, "label": "Limit price", "component": {
+            "type": 4, "custom_id": "price", "style": 1, "required": True,
+            "value": "" if price == "-" else price, "max_length": 20}})
+    return {"type": protocol.MODAL, "data": {
+        "custom_id": f"edit_modal.{card_id}.{version}",
+        "title": "Edit order",
+        "components": fields,
     }}
 
 
@@ -48,9 +72,22 @@ def respond(interaction, is_approved, start_worker):
     if interaction.get("guild_id"):
         return _message("I only work in direct messages.")
 
+    if kind == protocol.COMMAND and (interaction.get("data") or {}).get("name") == "token":
+        return _popup("token_modal", "Today's trading token", "token", "Paste today's INDstocks token")
+
     if kind == protocol.BUTTON:
-        popup = POPUPS.get((interaction.get("data") or {}).get("custom_id"))
-        return _popup(*popup) if popup else _message("That button no longer works.")
+        custom_id = (interaction.get("data") or {}).get("custom_id") or ""
+        popup = POPUPS.get(custom_id)
+        if popup:
+            return _popup(*popup)
+        if custom_id.startswith("edit."):
+            return _edit_popup(custom_id)
+        try:
+            start_worker()
+        except Exception as e:
+            print(f"[front] could not start the worker: {type(e).__name__}: {e}")
+            return _message("I could not start on that. Please try again.")
+        return {"type": protocol.DEFERRED_MESSAGE}
 
     if kind in (protocol.COMMAND, protocol.MODAL_SUBMIT):
         try:

@@ -102,6 +102,13 @@ class LocalStorage:
         if os.path.exists(path):
             os.remove(path)
 
+    def compare_and_write(self, user_id, name, expected, data):
+        with self.lock(user_id, f"cas-{name}"):
+            if self.read_json(user_id, name) != expected:
+                return False
+            self.write_json(user_id, name, data)
+            return True
+
     def claim(self, user_id, name, seconds):
         with self.lock(user_id, f"claim-{name}"):
             held_until = self.read_json(user_id, f"{name}.claim", default=0)

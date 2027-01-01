@@ -485,6 +485,14 @@ TOOLS AND PARAMETERS
       pnl, pnl_pct, weight_pct_of_portfolio incl. cash, pct_of_holdings_value)
       and portfolio_totals.
 
+25) propose_order
+    - description: Draft an order card. This never places an order. The user must
+      tap Review and Confirm. Use it only after plan_trade for a buy.
+    - args:
+        - ticker, side (buy or sell), order_type (market or limit)
+        - amount_usd for a market buy, or shares and limit_price for a limit order
+        - reason, stop, target (information only)
+
 24) calculate
     - description: Plain arithmetic on figures from the user or from tools.
     - args:

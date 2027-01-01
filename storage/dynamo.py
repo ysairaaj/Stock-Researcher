@@ -106,6 +106,52 @@ class DynamoStorage:
 
     def write_json(self, user_id, name, data):
         self.write_text(user_id, name, json.dumps(data, default=str))
+        self._expire_with(user_id, name, data)
+
+    def _expire_with(self, user_id, name, data):
+        """Order cards carry expires_at; the table deletes them after that."""
+        if not isinstance(data, dict) or "expires_at" not in data:
+            return
+        key = self._key(user_id, name)
+        with self._io:
+            self.table.update_item(
+                Key=key,
+                UpdateExpression="SET expires_at = :exp",
+                ExpressionAttributeValues={":exp": int(data["expires_at"])},
+            )
+
+    def compare_and_write(self, user_id, name, expected, data):
+        key = self._key(user_id, name)
+        item = self._get(key)
+        if item is None or json.loads(self._open(item)) != expected:
+            return False
+        body = self._seal(key, json.dumps(data, default=str))
+        extra = {}
+        if isinstance(data, dict) and "expires_at" in data:
+            extra = {
+                "UpdateExpression": "SET expires_at = :exp",
+                "ExpressionAttributeValues": {":old": item["body"], ":exp": int(data["expires_at"])},
+            }
+        try:
+            with self._io:
+                if extra:
+                    self.table.update_item(
+                        Key=key,
+                        UpdateExpression="SET body = :body, expires_at = :exp",
+                        ConditionExpression="body = :old",
+                        ExpressionAttributeValues={
+                            ":body": body, ":old": item["body"], ":exp": int(data["expires_at"]),
+                        },
+                    )
+                else:
+                    self.table.put_item(
+                        Item={**key, "body": body},
+                        ConditionExpression="body = :old",
+                        ExpressionAttributeValues={":old": item["body"]},
+                    )
+        except self.table.meta.client.exceptions.ConditionalCheckFailedException:
+            return False
+        return True
 
     def exists(self, user_id, name):
         return self._get(self._key(user_id, name)) is not None

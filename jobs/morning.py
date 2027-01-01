@@ -38,7 +38,7 @@ def _mark_sent(day):
     user_store().write_json(SENT_FILE, {"day": day})
 
 
-def deliver(user_ids, send, when=None):
+def deliver(user_ids, send, when=None, send_cards=None):
     """
     Run the daily job and message each user. `send(user_id, text)` delivers one
     direct message. Returns {user_id: "sent" | "skipped" | "refreshed" | "failed"}.
@@ -71,6 +71,8 @@ def deliver(user_ids, send, when=None):
                         raise
                     if not failed:
                         add_message("assistant", text)
+                        if send_cards:
+                            send_cards(user_id, report.get("opportunities") or [])
                     outcome[user_id] = "failed" if failed else "sent"
         except Exception as e:
             print(f"[morning] could not message user {user_id}: {e}")
