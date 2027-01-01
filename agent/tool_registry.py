@@ -12,6 +12,7 @@ from tools.regime_engine import detect_market_regime
 from tools.position_sizing_engine import calculate_position_size
 from tools.backtest_engine import backtest_strategy
 from tools.ath_tools import check_distance_from_ath
+from tools.calculator import calculate, query_data
 from tools.holdings_aggregator import connect_broker, fetch_holdings, get_portfolio_snapshot
 from tools.trade_planner import plan_trade, get_risk_settings, set_risk_settings
 from tools.research_pipeline import (
@@ -56,4 +57,8 @@ TOOLS = {
     "calculate_position_size": calculate_position_size,
     "backtest_strategy": backtest_strategy,
     "check_distance_from_ath": check_distance_from_ath,
+
+    # General arithmetic, so the model never has to do it
+    "query_data": query_data,
+    "calculate": calculate,
 }
