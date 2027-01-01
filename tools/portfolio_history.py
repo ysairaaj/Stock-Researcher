@@ -1,7 +1,7 @@
 """
 Append-only portfolio history trail for fresh INDmoney (broker) fetches.
 
-Writes JSONL under memory/portfolio_history/:
+Writes JSONL under the user's portfolio_history/:
   snapshots.jsonl       full holdings+cash per fresh fetch
   changes.jsonl         inferred deltas vs previous snapshot
   watchlist.jsonl       watchlist snapshot + diff
@@ -15,17 +15,17 @@ recorder that appends type="broker_cashflow" lines alongside inferred diffs.
 """
 from __future__ import annotations
 
-import json
-import os
 from datetime import datetime, timezone
 from typing import Any, Optional
 
-HISTORY_DIR = os.path.join("memory", "portfolio_history")
-SNAPSHOTS_FILE = os.path.join(HISTORY_DIR, "snapshots.jsonl")
-CHANGES_FILE = os.path.join(HISTORY_DIR, "changes.jsonl")
-WATCHLIST_FILE = os.path.join(HISTORY_DIR, "watchlist.jsonl")
-LATEST_SNAPSHOT_FILE = os.path.join(HISTORY_DIR, "latest_snapshot.json")
-LATEST_WATCHLIST_FILE = os.path.join(HISTORY_DIR, "latest_watchlist.json")
+from storage import user_store
+
+HISTORY_DIR = "portfolio_history"
+SNAPSHOTS_FILE = f"{HISTORY_DIR}/snapshots.jsonl"
+CHANGES_FILE = f"{HISTORY_DIR}/changes.jsonl"
+WATCHLIST_FILE = f"{HISTORY_DIR}/watchlist.jsonl"
+LATEST_SNAPSHOT_FILE = f"{HISTORY_DIR}/latest_snapshot.json"
+LATEST_WATCHLIST_FILE = f"{HISTORY_DIR}/latest_watchlist.json"
 
 HOLDING_KEYS = (
     "ticker",
@@ -48,32 +48,6 @@ HOLDING_KEYS = (
 
 def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def _ensure_dir() -> None:
-    os.makedirs(HISTORY_DIR, exist_ok=True)
-
-
-def _append_jsonl(path: str, event: dict) -> None:
-    _ensure_dir()
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(json.dumps(event, default=str) + "\n")
-
-
-def _read_json(path: str) -> Optional[dict]:
-    if not os.path.exists(path):
-        return None
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, json.JSONDecodeError):
-        return None
-
-
-def _write_json(path: str, data: dict) -> None:
-    _ensure_dir()
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, default=str)
 
 
 def _f(val: Any, default: float = 0.0) -> float:
@@ -247,15 +221,15 @@ def record_portfolio_snapshot(cache_payload: dict) -> dict:
         return {"snapshot": None, "change": None, "skipped": True}
 
     snapshot = build_portfolio_snapshot_event(cache_payload)
-    _append_jsonl(SNAPSHOTS_FILE, snapshot)
+    user_store().append_event(SNAPSHOTS_FILE, snapshot)
 
-    prev = _read_json(LATEST_SNAPSHOT_FILE)
+    prev = user_store().read_json(LATEST_SNAPSHOT_FILE)
     change = None
     if prev and prev.get("type") == "portfolio_snapshot":
         change = diff_portfolio_snapshots(prev, snapshot)
-        _append_jsonl(CHANGES_FILE, change)
+        user_store().append_event(CHANGES_FILE, change)
 
-    _write_json(LATEST_SNAPSHOT_FILE, snapshot)
+    user_store().write_json(LATEST_SNAPSHOT_FILE, snapshot)
     print(
         f"[tools] portfolio_history: recorded snapshot "
         f"value=${snapshot['current_value']:,.2f} cash=${snapshot['cash_available']:,.2f}"
@@ -283,7 +257,7 @@ def record_watchlist_snapshot(watchlist_payload: dict) -> dict:
         for lst in lists
     ]
 
-    prev = _read_json(LATEST_WATCHLIST_FILE) or {}
+    prev = user_store().read_json(LATEST_WATCHLIST_FILE) or {}
     added, removed = diff_watchlists(prev, {"tickers": tickers})
 
     event = {
@@ -297,8 +271,8 @@ def record_watchlist_snapshot(watchlist_payload: dict) -> dict:
         "removed": removed,
         "warnings": watchlist_payload.get("warnings") or [],
     }
-    _append_jsonl(WATCHLIST_FILE, event)
-    _write_json(LATEST_WATCHLIST_FILE, event)
+    user_store().append_event(WATCHLIST_FILE, event)
+    user_store().write_json(LATEST_WATCHLIST_FILE, event)
     print(
         f"[tools] portfolio_history: recorded watchlist n={len(tickers)} "
         f"added={len(added)} removed={len(removed)}"
@@ -320,25 +294,5 @@ def get_portfolio_history(limit: int = 20, kind: str = "snapshots") -> dict:
     if not path:
         return {"error": "bad_kind", "allowed": list(path_map)}
 
-    if not os.path.exists(path):
-        return {"kind": kind, "events": [], "count": 0}
-
-    lines = []
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            for line in f:
-                line = line.strip()
-                if line:
-                    lines.append(line)
-    except OSError as e:
-        return {"error": str(e)}
-
-    limit = max(1, int(limit))
-    selected = lines[-limit:]
-    events = []
-    for line in selected:
-        try:
-            events.append(json.loads(line))
-        except json.JSONDecodeError:
-            continue
+    events = user_store().read_events(path, limit)
     return {"kind": kind, "events": events, "count": len(events)}

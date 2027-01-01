@@ -173,8 +173,9 @@ Features:
 
 * Stores conversation history
 * Retains portfolio details
-* Automatically trims old messages
-* Maintains a rolling memory window
+* Summarises older messages when a conversation gets long
+* Starts a fresh conversation with `/new`
+* Keeps each user's data separate
 
 This allows the AI to remember user preferences and portfolio details.
 

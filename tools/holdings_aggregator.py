@@ -3,24 +3,21 @@ Generic holdings aggregator across broker adapters (US stocks only for now).
 
 Replaces the hand-maintained memory/portfolio.json: holdings are fetched live
 from connected brokers, normalised, merged per ticker and cached briefly in
-memory/holdings_cache.json.
+the user's holdings_cache.json.
 """
-import json
-import os
 import time
 from datetime import datetime, timezone
 
+import config
 from brokers.registry import get_adapters, available_brokers
+from storage import user_store
 from tools.portfolio_history import (
     LATEST_SNAPSHOT_FILE,
     record_portfolio_snapshot,
     record_watchlist_snapshot,
 )
 
-CACHE_FILE = os.path.join("memory", "holdings_cache.json")
-CACHE_TTL_MINUTES = 15
-
-RISK_SETTINGS_FILE = os.path.join("memory", "risk_settings.json")
+CACHE_FILE = "holdings_cache.json"
 
 DEFAULT_MARKET = "US"
 
@@ -30,19 +27,11 @@ DEFAULT_MARKET = "US"
 # ---------------------------------------------------------------------------
 
 def _read_cache():
-    if not os.path.exists(CACHE_FILE):
-        return None
-    try:
-        with open(CACHE_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, json.JSONDecodeError):
-        return None
+    return user_store().read_json(CACHE_FILE)
 
 
 def _write_cache(data):
-    os.makedirs(os.path.dirname(CACHE_FILE), exist_ok=True)
-    with open(CACHE_FILE, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, default=str)
+    user_store().write_json(CACHE_FILE, data)
 
 
 def _cache_key(adapters):
@@ -55,15 +44,13 @@ def _cache_is_fresh(cache, key, market):
     if cache.get("cache_key") != key or cache.get("market") != market:
         return False
     age_min = (time.time() - cache.get("fetched_at_epoch", 0)) / 60
-    return age_min < CACHE_TTL_MINUTES
+    return age_min < config.get("freshness_hours", "holdings") * 60
 
 
-def _cash_fallback():
-    try:
-        with open(RISK_SETTINGS_FILE, "r", encoding="utf-8") as f:
-            return float(json.load(f).get("cash_available_fallback", 0.0))
-    except (OSError, ValueError, json.JSONDecodeError):
-        return 0.0
+def _risk_setting(name):
+    from tools.trade_planner import _load_settings
+
+    return float(_load_settings()[name])
 
 
 # ---------------------------------------------------------------------------
@@ -120,7 +107,7 @@ def fetch_holdings(broker="all", market=DEFAULT_MARKET, refresh=False):
         cache["cache_hit"] = True
         # Bootstrap history once if nothing has been logged yet (cache hits
         # normally skip recording to avoid duplicate noise).
-        if not os.path.exists(LATEST_SNAPSHOT_FILE):
+        if not user_store().exists(LATEST_SNAPSHOT_FILE):
             try:
                 record_portfolio_snapshot(cache)
             except Exception as e:
@@ -195,7 +182,7 @@ def fetch_holdings(broker="all", market=DEFAULT_MARKET, refresh=False):
     holdings.sort(key=lambda x: x["current_value"], reverse=True)
 
     if cash_total is None:
-        cash_total = _cash_fallback()
+        cash_total = _risk_setting("cash_available_fallback")
         cash_source = "configured_fallback"
         warnings.append("No broker exposed a cash balance; using cash_available_fallback from risk settings")
     else:
@@ -246,11 +233,7 @@ def get_portfolio_snapshot(broker="all", market=DEFAULT_MARKET, refresh=False, m
     portfolio_size = current + cash
 
     if max_position_pct is None:
-        try:
-            with open(RISK_SETTINGS_FILE, "r", encoding="utf-8") as f:
-                max_position_pct = float(json.load(f).get("max_position_pct", 0.20))
-        except (OSError, ValueError, json.JSONDecodeError):
-            max_position_pct = 0.20
+        max_position_pct = _risk_setting("max_position_pct")
 
     for h in holdings:
         h["weight_pct"] = round(h["current_value"] / portfolio_size * 100, 2) if portfolio_size else 0.0
@@ -318,7 +301,7 @@ def get_holding(ticker, broker="all", market=DEFAULT_MARKET):
 def fetch_watchlist(broker="indmoney", market=DEFAULT_MARKET):
     """
     Live watchlist from the broker (INDmoney user_watchlist, US only).
-    Falls back to local memory/watchlist.json when no broker is connected.
+    Falls back to the user's local watchlist.json when no broker is connected.
     """
     print(f"[tools] fetch_watchlist called with broker={broker}, market={market}")
 

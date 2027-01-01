@@ -13,6 +13,8 @@ memory/holdings_cache.json
 memory/portfolio_history/
 memory/agent_todos.json
 memory/conversation.json
+memory/strategy.json
+memory/users/
 
 # Research pipeline artifacts (can be large)
 memory/reports/

@@ -1,5 +1,7 @@
 import argparse
 from agent.agent_controller import run_agent
+from agent.context import LOCAL_USER, user_context
+from agent.memory_engine import clear_conversation
 
 parser = argparse.ArgumentParser()
 
@@ -12,12 +14,20 @@ parser.add_argument(
 args = parser.parse_args()
 
 print("==== LOCAL TRADING AI ====\n")
+print("Type /new to start a fresh conversation.\n")
 
 while True:
 
     query = input("Ask: ")
 
-    result = run_agent(query, model=args.model)
+    with user_context(LOCAL_USER):
+
+        if query.strip() == "/new":
+            clear_conversation()
+            print("\nStarted a new conversation.\n")
+            continue
+
+        result = run_agent(query, model=args.model)
 
     print("\nAI:\n")
     print(result)

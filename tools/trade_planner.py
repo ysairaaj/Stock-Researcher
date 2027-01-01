@@ -3,47 +3,27 @@ Risk/reward trade planner driven by live holdings.
 
 plan_trade() answers "how much should I buy?" using:
 - portfolio_size and cash from get_portfolio_snapshot (never from the user)
-- risk settings in memory/risk_settings.json
+- the user's risk settings (defaults in config/settings.json)
 - the proposed entry, stop and target (defaults from the risk settings)
 """
-import json
-import os
+import config
+from storage import user_store
+from tools.holdings_aggregator import get_portfolio_snapshot
 
-from tools.holdings_aggregator import get_portfolio_snapshot, RISK_SETTINGS_FILE
-
-DEFAULT_RISK_SETTINGS = {
-    "risk_percent": 0.02,            # max loss per trade as a fraction of portfolio_size
-    "max_position_pct": 0.20,        # max single-position weight after the trade
-    "max_portfolio_heat": 0.20,      # max total open risk across all positions
-    "min_reward_risk": 2.0,
-    "default_stop_pct": 15.0,
-    "default_target_pct": 30.0,
-    "cash_available_fallback": 0.0,  # used only when no broker exposes cash
-    "allow_fractional_shares": True, # INDmoney US supports fractional shares
-}
-
+RISK_SETTINGS_FILE = "risk_settings.json"
 
 # ---------------------------------------------------------------------------
-# Settings
+# Settings: app defaults plus whatever this user has changed
 # ---------------------------------------------------------------------------
+
+def _load_overrides():
+    return user_store().read_json(RISK_SETTINGS_FILE, default={})
+
 
 def _load_settings():
-    settings = dict(DEFAULT_RISK_SETTINGS)
-    if os.path.exists(RISK_SETTINGS_FILE):
-        try:
-            with open(RISK_SETTINGS_FILE, "r", encoding="utf-8") as f:
-                settings.update(json.load(f))
-        except (OSError, json.JSONDecodeError):
-            pass
-    else:
-        _save_settings(settings)
+    settings = config.section("risk_defaults")
+    settings.update(_load_overrides())
     return settings
-
-
-def _save_settings(settings):
-    os.makedirs(os.path.dirname(RISK_SETTINGS_FILE), exist_ok=True)
-    with open(RISK_SETTINGS_FILE, "w", encoding="utf-8") as f:
-        json.dump(settings, f, indent=2)
 
 
 def resolve_risk_percent(risk_percent):
@@ -69,12 +49,12 @@ def set_risk_settings(**kwargs):
     max_portfolio_heat.
     """
     print(f"[tools] set_risk_settings called with {kwargs}")
-    settings = _load_settings()
+    defaults = config.section("risk_defaults")
     changed = {}
 
     for key, value in kwargs.items():
-        if key not in DEFAULT_RISK_SETTINGS:
-            return {"error": f"unknown setting '{key}'", "allowed": list(DEFAULT_RISK_SETTINGS)}
+        if key not in defaults:
+            return {"error": f"unknown setting '{key}'", "allowed": list(defaults)}
         if key in ("risk_percent", "max_position_pct", "max_portfolio_heat"):
             value = float(value)
             if value > 1:
@@ -83,11 +63,10 @@ def set_risk_settings(**kwargs):
             value = bool(value)
         else:
             value = float(value)
-        settings[key] = value
         changed[key] = value
 
-    _save_settings(settings)
-    return {"status": "updated", "changed": changed, "settings": settings}
+    user_store().write_json(RISK_SETTINGS_FILE, {**_load_overrides(), **changed})
+    return {"status": "updated", "changed": changed, "settings": _load_settings()}
 
 
 # ---------------------------------------------------------------------------
