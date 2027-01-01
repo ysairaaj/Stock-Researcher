@@ -6,9 +6,11 @@ query can only ever return one user's items. Every value is compressed and
 encrypted, and tied to its key: copied to another user's item, it will not open.
 """
 import base64
+import hashlib
 import json
 import os
 import secrets
+import threading
 import time
 import zlib
 from contextlib import contextmanager
@@ -28,6 +30,8 @@ class DynamoStorage:
     def __init__(self, table, key):
         """`table` is a boto3 Table resource; `key` is 32 bytes."""
         self.table = table
+        # boto3 table objects are not safe to share between threads.
+        self._io = threading.RLock()
         self._cipher = AESGCM(key)
 
     @classmethod
@@ -69,22 +73,32 @@ class DynamoStorage:
         while True:
             if limit is not None:
                 args["Limit"] = limit - len(items)
-            page = self.table.query(**args)
+            with self._io:
+                page = self.table.query(**args)
             items.extend(page["Items"])
             start = page.get("LastEvaluatedKey")
             if not start or (limit is not None and len(items) >= limit):
                 return items
             args["ExclusiveStartKey"] = start
 
+    def _get(self, key):
+        with self._io:
+            return self.table.get_item(Key=key, ConsistentRead=True).get("Item")
+
+    def _put(self, key, text):
+        body = self._seal(key, text)
+        with self._io:
+            self.table.put_item(Item={**key, "body": body})
+
     # ----- values -----
 
     def read_text(self, user_id, name, default=None):
-        item = self.table.get_item(Key=self._key(user_id, name), ConsistentRead=True).get("Item")
+        item = self._get(self._key(user_id, name))
         return default if item is None else self._open(item)
 
     def write_text(self, user_id, name, text):
         key = self._key(user_id, name)
-        self.table.put_item(Item={**key, "body": self._seal(key, text)})
+        self._put(key, text)
 
     def read_json(self, user_id, name, default=None):
         text = self.read_text(user_id, name)
@@ -94,13 +108,15 @@ class DynamoStorage:
         self.write_text(user_id, name, json.dumps(data, default=str))
 
     def exists(self, user_id, name):
-        return "Item" in self.table.get_item(Key=self._key(user_id, name), ConsistentRead=True)
+        return self._get(self._key(user_id, name)) is not None
 
     def delete(self, user_id, name):
         key = self._key(user_id, name)
-        self.table.delete_item(Key=key)
-        for item in self._query(key["pk"], f"{name}#"):
-            self.table.delete_item(Key={"pk": item["pk"], "sk": item["sk"]})
+        items = self._query(key["pk"], f"{name}#")
+        with self._io:
+            self.table.delete_item(Key=key)
+            for item in items:
+                self.table.delete_item(Key={"pk": item["pk"], "sk": item["sk"]})
 
     def list_names(self, user_id, prefix):
         pk = self._key(user_id, prefix)["pk"]
@@ -113,10 +129,12 @@ class DynamoStorage:
     # ----- events: one item each, ordered by time -----
 
     def append_event(self, user_id, name, event):
+        """Ordered by the event's own "ts", so writing the same event again changes nothing."""
         key = self._key(user_id, name)
-        stamp = datetime.now(timezone.utc).isoformat(timespec="microseconds")
-        key["sk"] = f"{name}#{stamp}#{secrets.token_hex(4)}"
-        self.table.put_item(Item={**key, "body": self._seal(key, json.dumps(event, default=str))})
+        text = json.dumps(event, default=str)
+        stamp = event.get("ts") or datetime.now(timezone.utc).isoformat(timespec="microseconds")
+        key["sk"] = f"{name}#{stamp}#{hashlib.sha256(text.encode()).hexdigest()[:8]}"
+        self._put(key, text)
 
     def read_events(self, user_id, name, limit=None):
         """The newest `limit` events, oldest first; all of them when None."""

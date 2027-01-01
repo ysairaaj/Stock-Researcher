@@ -96,4 +96,4 @@ def check_distance_from_ath(ticker):
         f"({stats['bars']} weekly bars)"
     )
 
-    return {"ticker": ticker, **stats}
+    return {"ticker": ticker, **stats, "data_fetched_at": df.attrs.get("fetched_at")}

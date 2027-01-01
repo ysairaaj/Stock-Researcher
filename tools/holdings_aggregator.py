@@ -292,6 +292,9 @@ def get_portfolio_snapshot(broker="all", market=DEFAULT_MARKET, refresh=False, m
         "concentration": {
             "max_position_pct": max_position_pct * 100,
             "top_positions": [{"ticker": h["ticker"], "weight_pct": h["weight_pct"]} for h in top],
+            "top_positions_weight_pct": (
+                round(sum(h["current_value"] for h in top) / portfolio_size * 100, 2) if portfolio_size else 0.0
+            ),
             "over_limit": over,
         },
         "warnings": data.get("warnings", []),

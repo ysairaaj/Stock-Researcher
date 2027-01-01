@@ -26,6 +26,8 @@ def current_user():
 
 @contextmanager
 def user_context(user_id):
+    if str(user_id).startswith("_"):
+        raise ValueError(f"reserved user id: {user_id!r}")
     token = _user.set(str(user_id))
     try:
         yield

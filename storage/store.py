@@ -4,6 +4,7 @@ from functools import lru_cache
 
 import config
 from agent.context import current_user
+from storage.base import SHARED
 from storage.local import LocalStorage
 
 
@@ -60,3 +61,8 @@ class UserStore:
 def user_store(user_id=None):
     """Store for `user_id`, or for the current user when omitted."""
     return UserStore(get_backend(), current_user() if user_id is None else str(user_id))
+
+
+def shared_store():
+    """Public data only: everyone's requests read and write it."""
+    return UserStore(get_backend(), SHARED)

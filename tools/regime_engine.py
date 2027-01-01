@@ -85,6 +85,7 @@ def detect_market_regime(symbol="SPY"):
             "or analyze_structure (weekly_atr, in price units)."
         ),
         "price": float(price),
+        "data_fetched_at": df.attrs.get("fetched_at"),
         "ma50_weekly": float(ma50),
         "ma200_weekly": float(ma200),
         "interval": INTERVAL,

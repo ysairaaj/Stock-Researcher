@@ -28,6 +28,19 @@ _mock = None
 _table = None
 
 
+def simulated_storage(table_name):
+    """A DynamoStorage on a new simulated table. Call inside mock_aws()."""
+    session = boto3.session.Session(
+        aws_access_key_id="test", aws_secret_access_key="test", region_name=REGION)
+    table = session.resource("dynamodb").create_table(
+        TableName=table_name,
+        AttributeDefinitions=[{"AttributeName": n, "AttributeType": "S"} for n in ("pk", "sk")],
+        KeySchema=[{"AttributeName": "pk", "KeyType": "HASH"}, {"AttributeName": "sk", "KeyType": "RANGE"}],
+        BillingMode="PAY_PER_REQUEST",
+    )
+    return DynamoStorage(table, KEY)
+
+
 def setUpModule():
     global _mock, _table
     if not LIVE:

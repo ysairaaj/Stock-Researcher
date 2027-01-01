@@ -10,6 +10,9 @@ from typing import Any, List, Protocol
 _SEGMENT = re.compile(r"[A-Za-z0-9_^=\-][A-Za-z0-9._^=\-]*")
 _USER_ID = re.compile(r"[a-z0-9_\-]+")
 
+# Owner of public data such as price history. Never a real user.
+SHARED = "_shared"
+
 
 def is_safe_segment(text):
     return bool(_SEGMENT.fullmatch(str(text)))

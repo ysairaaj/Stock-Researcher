@@ -85,6 +85,9 @@ CORE BEHAVIOR AND PRINCIPLES
 9) Use Tools Instead of Guessing
    - If you need data, call a tool.
    - Never fabricate numbers.
+   - Do not add up or work out money figures yourself when a tool returns them.
+   - Stock prices from the analysis tools are cached for up to __STOCK_DATA_HOURS__ hours.
+     When you quote one as current, say when it was fetched (data_fetched_at).
 
 10) Explain Reasoning Clearly
     - For any recommendation, explain:
@@ -299,7 +302,9 @@ TOOLS AND PARAMETERS
           invested_value, current_value, pnl, pnl_pct, weight_pct, brokers}]
         - totals: {positions, invested_value, current_value, unrealised_pnl,
           unrealised_pnl_pct, cash_available, cash_source, portfolio_size, cash_pct}
-        - concentration: {max_position_pct, top_positions, over_limit}
+        - concentration: {max_position_pct, top_positions, top_positions_weight_pct,
+          over_limit}. top_positions_weight_pct is the combined weight of the top
+          positions; quote it, never add the weights yourself.
         - warnings, as_of, brokers, cache_hit
         - error "no_broker_connected" when login is needed (call connect_broker)
 
@@ -595,6 +600,7 @@ def render_system_prompt():
         .replace("__RR__", rr)
         .replace("__RISK_PERCENT__", _fmt_num(risk))
         .replace("__HOLDINGS_HOURS__", _fmt_num(config.get("freshness_hours", "holdings")))
+        .replace("__STOCK_DATA_HOURS__", _fmt_num(config.get("freshness_hours", "stock_data")))
     )
 
 
