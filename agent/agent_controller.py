@@ -4,6 +4,11 @@ import config
 from agent.llm_interface import ask_llm
 from agent.tool_registry import TOOLS
 from agent.memory_engine import load_conversation, add_message, compact_conversation
+from agent.number_check import unverified_numbers
+
+
+MAX_STEPS = 10
+MAX_NUMBER_RETRIES = 2
 
 
 SYSTEM_PROMPT = """
@@ -85,7 +90,10 @@ CORE BEHAVIOR AND PRINCIPLES
 9) Use Tools Instead of Guessing
    - If you need data, call a tool.
    - Never fabricate numbers.
-   - Do not add up or work out money figures yourself when a tool returns them.
+   - Never do arithmetic yourself (totals, averages, percentages, differences,
+     "what if" amounts). Quote a figure a tool returned, or get it from
+     query_data or calculate. Answers with figures found in no tool result are
+     rejected.
    - Stock prices from the analysis tools are cached for up to __STOCK_DATA_HOURS__ hours.
      When you quote one as current, say when it was fetched (data_fetched_at).
 
@@ -455,6 +463,35 @@ TOOLS AND PARAMETERS
       mean_reversion; mid_range gives no directional hint on its own.
 
 
+23) query_data
+    - description: Filter, sort and total the user's holdings or watchlist. Use
+      it for any question about a group of stocks or a ranking. It knows nothing
+      about industries. For a group such as "chip stocks" make TWO calls: one
+      without tickers to see every stock there is, then one with tickers set to
+      those you judge to belong (include sector and leveraged ETFs). Take the
+      group's totals only from the second call, and say which ones you counted.
+    - args (all optional):
+        - source (str, "holdings" (default) or "watchlist")
+        - tickers (list of str; only these)
+        - where (list of {"field", "op", "value"}; all must hold; op is one of
+          > >= < <= == !=)
+        - sort_by (str, a field), descending (bool, default true), limit (int)
+        - include_prices (bool; add the price fields to each row)
+    - Fields: last_close, change_1d_pct, change_1w_pct, change_1m_pct,
+      change_1y_pct; holdings also have quantity, avg_price, current_price,
+      invested_value, current_value, pnl, pnl_pct, weight_pct.
+    - Output: matched, rows, stats (average / min / max per field over all
+      matches) and, for holdings, matched_totals (current_value, invested_value,
+      pnl, pnl_pct, weight_pct_of_portfolio incl. cash, pct_of_holdings_value)
+      and portfolio_totals.
+
+24) calculate
+    - description: Plain arithmetic on figures from the user or from tools.
+    - args:
+        - expression (str, required; e.g. "4200.5 * 0.15". Numbers, + - * / % **,
+          min, max, sum, avg, round, abs, floor, ceil)
+
+
 TYPICAL WORKFLOWS
 
 Market Scan (opportunity discovery):
@@ -644,8 +681,10 @@ _RESEARCH_PHRASES = (
     "analyse all",
     "all the stocks in my",
     "all stocks in my",
-    "my current portfolio",
-    "my portfolio",
+    "analyze my current portfolio",
+    "analyse my current portfolio",
+    "review my portfolio",
+    "review my current portfolio",
     "portfolio analysis",
     "research my holdings",
     "research my portfolio",
@@ -655,8 +694,6 @@ _RESEARCH_PHRASES = (
     "analyse my portfolio",
     "watchlist and portfolio",
     "portfolio and watchlist",
-    "all my holdings",
-    "entire portfolio",
 )
 
 
@@ -796,6 +833,9 @@ def _build_final_research_answer(report, narratives, model=None):
         "{\"final_answer\": \"markdown report\"}.\n\n"
         f"COMPACT_REPORT:\n{json.dumps(compact, default=str)}\n"
     )
+    # The narratives are model output, so they do not count as a source.
+    sources = render_system_prompt() + json.dumps(report, default=str)
+    number_retries = 0
     for attempt in range(3):
         raw = ask_llm(prompt, model, num_predict=NUM_PREDICT_RESEARCH)
         data = _extract_json_object(raw)
@@ -807,7 +847,13 @@ def _build_final_research_answer(report, narratives, model=None):
             if raw and len(raw) > 200 and not looks_truncated(raw):
                 answer = raw.strip()
         if answer and str(answer).strip() and not looks_truncated(answer):
-            return str(answer).strip()
+            unknown = unverified_numbers(answer, sources)
+            if unknown and number_retries < 1 and attempt < 2:
+                number_retries += 1
+                print(f"[agent] report has figures not in the data: {unknown}; requesting rewrite")
+                prompt += f"\nTool result: {_number_feedback(unknown)}\n"
+                continue
+            return _with_number_warning(str(answer).strip(), unknown)
         print(f"[agent] research final truncated/empty, retry {attempt + 1}")
         prompt += (
             "\nTool result: {\"error\": \"truncated_or_empty\", "
@@ -887,6 +933,21 @@ def run_research_portfolio_flow(user_query, model=None):
     return answer
 
 
+def _number_feedback(unknown):
+    return json.dumps({
+        "error": "unverified_numbers",
+        "numbers": unknown,
+        "message": "These figures are in no tool result. Get them from query_data or "
+                   "calculate, quote a tool figure, or leave them out. Then answer again.",
+    })
+
+
+def _with_number_warning(answer, unknown):
+    if not unknown:
+        return answer
+    return f"{answer}\n\nNote: I could not confirm these figures from the data: {', '.join(unknown)}"
+
+
 def _summarise_session(messages, max_chars, model=None):
     """Ask the LLM to shorten the older part of a session."""
     transcript = "\n".join(f"{m['role']}: {m['content']}" for m in messages)
@@ -923,11 +984,14 @@ def run_agent(user_query, model=None):
 
         conversation += f"{role}: {content}\n"
 
+    # What figures in the answer may come from: never the model's own replies now.
+    sources = conversation
+    number_retries = 0
     tools_called = []
     empty_replies = 0
     last_structure = None
 
-    for step in range(10):
+    for step in range(MAX_STEPS):
 
         llm_output = ask_llm(conversation, model)
 
@@ -954,6 +1018,7 @@ def run_agent(user_query, model=None):
 
         if data is None:
             # Could not parse a valid JSON tool/final_answer object
+            llm_output = _with_number_warning(llm_output, unverified_numbers(llm_output, sources))
             add_message("assistant", llm_output)
             return llm_output
 
@@ -990,6 +1055,14 @@ def run_agent(user_query, model=None):
                 )
                 continue
 
+            unknown = unverified_numbers(answer, sources)
+            if unknown and number_retries < MAX_NUMBER_RETRIES and step < MAX_STEPS - 1:
+                number_retries += 1
+                print(f"[agent] answer has figures not in the data: {unknown}; requesting rewrite")
+                conversation += f"\nTool result: {_number_feedback(unknown)}\n"
+                continue
+            answer = _with_number_warning(answer, unknown)
+
             add_message("assistant", answer)
 
             return answer
@@ -1001,7 +1074,10 @@ def run_agent(user_query, model=None):
             return f"Unknown tool: {tool_name}"
 
         tools_called.append(tool_name)
-        result = TOOLS[tool_name](**args)
+        try:
+            result = TOOLS[tool_name](**args)
+        except TypeError as e:
+            result = {"error": f"bad_arguments: {e}"}
 
         if tool_name == "analyze_structure" and isinstance(result, dict):
             last_structure = result
@@ -1012,5 +1088,6 @@ def run_agent(user_query, model=None):
                 result["stop_check"] = check
 
         conversation += f"\nTool result: {result}\n"
+        sources += f"\nTool result: {result}\n"
 
     return "Agent stopped after too many tool calls."
