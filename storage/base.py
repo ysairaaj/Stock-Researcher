@@ -54,3 +54,6 @@ class Storage(Protocol):
         """True for the first caller only, until released or `seconds` pass."""
 
     def release(self, user_id: str, name: str) -> None: ...
+
+    def compare_and_write(self, user_id: str, name: str, expected: Any, data: Any) -> bool:
+        """Write `data` only if the stored JSON still equals `expected`. True if written."""

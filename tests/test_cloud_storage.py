@@ -111,6 +111,13 @@ class DynamoTest(OnDynamo, local.TempMemory):
             store.delete("history/log.jsonl")
             self.assertEqual(store.read_events("history/log.jsonl"), [])
 
+    def test_a_record_with_expires_at_is_saved_without_update_item(self):
+        with user_context(local.ALICE):
+            user_store().write_json("orders/abcd.json", {"id": "abcd", "expires_at": 2000000000})
+            self.assertEqual(user_store().read_json("orders/abcd.json")["id"], "abcd")
+        item = _table.get_item(Key={"pk": f"USER#{local.ALICE}", "sk": "orders/abcd.json"})["Item"]
+        self.assertEqual(int(item["expires_at"]), 2000000000)
+
     def test_lock_is_exclusive_and_released(self):
         with user_context(local.ALICE):
             store = user_store()

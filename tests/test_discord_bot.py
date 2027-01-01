@@ -104,6 +104,21 @@ class FrontTest(WithKey):
         self.assertEqual((body["type"], body["data"]["custom_id"]), (9, "ask_modal"))
         self.assertEqual(self.started, [])
 
+    def test_edit_opens_a_popup_even_when_the_price_has_a_dot(self):
+        _, body = self.call(interaction(kind=3, custom_id="edit|abcd|1|q|1.0|10.5"))
+        self.assertEqual(body["type"], 9)
+        self.assertEqual(body["data"]["custom_id"], "edit_modal.abcd.1")
+        fields = [row["component"] for row in body["data"]["components"]]
+        self.assertEqual([f["value"] for f in fields], ["1.0", "10.5"])
+        self.assertEqual(self.started, [])
+
+    def test_card_buttons_update_the_same_message(self):
+        _, body = self.call(interaction(kind=3, custom_id="review.abcd.1"))
+        self.assertEqual(body, {"type": 6})
+        self.assertEqual(len(self.started), 1)
+        _, body = self.call(interaction(kind=5, id="101", custom_id="edit_modal.abcd.1"))
+        self.assertEqual(body, {"type": 6})
+
 
 class WorkerTest(WithKey, local.TempMemory):
     def send(self, payload, approved=(ALICE, BOB), answer=lambda q, **k: f"answer to {q}", **kwargs):

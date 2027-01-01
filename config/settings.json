@@ -23,6 +23,12 @@
     "worker_memory_mb": 1024,
     "worker_timeout_seconds": 900
   },
+  "orders": {
+    "enabled": false,
+    "card_hours": 24,
+    "confirm_minutes": 5,
+    "default_plan": "A"
+  },
   "daily": {
     "max_parallel_downloads": 8,
     "hour": 7,

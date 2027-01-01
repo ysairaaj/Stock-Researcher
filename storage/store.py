@@ -63,6 +63,9 @@ class UserStore:
     def release(self, name):
         self._backend.release(self.user_id, name)
 
+    def compare_and_write(self, name, expected, data):
+        return self._backend.compare_and_write(self.user_id, name, expected, data)
+
 
 def user_store(user_id=None):
     """Store for `user_id`, or for the current user when omitted."""

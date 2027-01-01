@@ -11,15 +11,16 @@ from discord_bot.reply import API, HEADERS, split
 TIMEOUT = 30
 
 
-def send_dm(token, user_id, text):
+def send_dm(token, user_id, text, components=None):
     """Open (or reuse) the DM with `user_id` and post `text`, split if needed."""
     headers = {**HEADERS, "Authorization": f"Bot {token}"}
     channel = _discord("POST", f"{API}/users/@me/channels", headers, {"recipient_id": str(user_id)})
-    for chunk in split(text or "(empty message)"):
-        _discord("POST", f"{API}/channels/{channel['id']}/messages", headers, {
-            "content": chunk,
-            "allowed_mentions": {"parse": []},
-        })
+    chunks = split(text or "(empty message)")
+    for i, chunk in enumerate(chunks):
+        payload = {"content": chunk, "allowed_mentions": {"parse": []}}
+        if components and i == len(chunks) - 1:
+            payload["components"] = components
+        _discord("POST", f"{API}/channels/{channel['id']}/messages", headers, payload)
 
 
 def _discord(method, url, headers, payload):

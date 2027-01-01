@@ -219,9 +219,17 @@ def deploy():
         _allow(["ssm:GetParameter"], parameter(STORAGE["key_parameter"]),
                parameter(BOT["approved_parameter"]), parameter(BOT["cursor_key_parameter"]),
                parameter(BOT["bot_token_parameter"])),
+        _allow(["scheduler:CreateSchedule", "scheduler:DeleteSchedule", "scheduler:GetSchedule"],
+               f"arn:aws:scheduler:{REGION}:{account}:schedule/default/sr-*"),
+        {"Effect": "Allow", "Action": ["iam:PassRole"],
+         "Resource": [f"arn:aws:iam::{account}:role/{SCHEDULER_ROLE}"],
+         "Condition": {"StringEquals": {"iam:PassedToService": "scheduler.amazonaws.com"}}},
     ])
     _function(account, WORKER, BOT["worker_memory_mb"], BOT["worker_timeout_seconds"],
-              {"DISCORD_PUBLIC_KEY": public_key, "STORAGE_BACKEND": "dynamodb", "LLM_PROVIDER": "composer"},
+              {"DISCORD_PUBLIC_KEY": public_key, "STORAGE_BACKEND": "dynamodb", "LLM_PROVIDER": "composer",
+               "ORDERS_ENABLED": "false",
+               "WORKER_ARN": f"arn:aws:lambda:{REGION}:{account}:function:{WORKER}",
+               "SCHEDULER_ROLE_ARN": f"arn:aws:iam::{account}:role/{SCHEDULER_ROLE}"},
               ["--image-uri", image], ["--package-type", "Image"])
     # Never run a request a second time by itself.
     aws("lambda", "put-function-event-invoke-config", "--function-name", WORKER,

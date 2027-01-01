@@ -28,6 +28,18 @@ from tools.holdings_aggregator import (
     finish_broker_login,
     start_broker_login,
 )
+from tools.order_cards import (
+    card_buttons,
+    card_text,
+    check_card,
+    confirm,
+    create_card,
+    dismiss,
+    edit_card,
+    load,
+    review,
+    take_pending,
+)
 from tools.trade_planner import get_risk_settings, max_order_usd, set_risk_settings
 
 log = logging.getLogger("worker")
@@ -99,12 +111,19 @@ def _ask(question, reply):
         try:
             if research:
                 reply.edit("Researching your holdings and watchlist. This takes a few minutes.")
+            take_pending()
             answer = run_agent(question, instructions=PHONE_STYLE)
+            drafted = take_pending()
         except BaseException:
+            take_pending()
             _charge(-weight)  # a failed question does not count
             raise
         quoted = question if len(question) <= 200 else question[:197] + "..."
         reply.answer(f"> {' '.join(quoted.split())}\n\n{answer}", reply_button())
+        for card_id in drafted:
+            card = load(card_id)
+            if card:
+                reply.add(card_text(card), card_buttons(card))
     finally:
         store.release("busy")
 
@@ -136,6 +155,16 @@ def _status():
 def _settings(options):
     ceiling = config.get("limits", "max_order_usd_ceiling")
     order_limit = options.get("max_order_usd")
+    plan = options.get("brokerage_plan")
+    if plan is not None:
+        plan = str(plan).strip().upper()
+        if plan not in ("A", "B"):
+            return "brokerage_plan must be A or B."
+        with user_store().lock("preferences"):
+            preferences = user_store().read_json("preferences.json", default={})
+            preferences["brokerage_plan"] = plan
+            user_store().write_json("preferences.json", preferences)
+
     if order_limit is not None:
         if not 0 < order_limit <= ceiling:
             return f"The order limit must be above $0 and at most ${ceiling:,.0f}."
@@ -174,13 +203,112 @@ def _fields(components):
     return values
 
 
+def _draft(reply, options, side):
+    price = options.get("price")
+    shares = options.get("shares")
+    amount = options.get("amount")
+    order_type = "LIMIT" if price else "MARKET"
+    try:
+        card = create_card(
+            options.get("ticker"), side, order_type,
+            amount_usd=amount if order_type == "MARKET" and side == "BUY" else None,
+            shares=shares, limit_price=price,
+        )
+    except (ValueError, TypeError) as e:
+        reply.answer(str(e))
+        return
+    reply.answer(card_text(card), card_buttons(card))
+
+
+def _button(custom_id, reply):
+    parts = custom_id.split(".")
+    action = parts[0]
+    try:
+        if action == "review":
+            text, buttons = review(parts[1], parts[2])
+            reply.answer(text, buttons)
+        elif action == "dismiss":
+            dismiss(parts[1], parts[2])
+            reply.answer("Dismissed.")
+        elif action == "cancel":
+            card = load(parts[1])
+            if card and card["status"] == "ready":
+                reply.answer(card_text(card), card_buttons(card))
+            else:
+                reply.answer("Cancelled. Nothing was sent.")
+        elif action == "confirm":
+            card, message = confirm(parts[1], parts[2], schedule_check=_schedule_check)
+            reply.answer(message)
+        elif action == "check":
+            card = check_card(parts[1])
+            reply.answer(f"Order status: {card.get('result') or card.get('status')}")
+        else:
+            reply.answer("That button no longer works.")
+    except ValueError as e:
+        card = load(parts[1]) if len(parts) > 1 else None
+        if card and card.get("status") == "ready":
+            reply.answer(f"{card_text(card)}\n\n{e}", card_buttons(card))
+        else:
+            reply.answer(str(e))
+
+
+def _schedule_check(card):
+    """A one-off check two minutes ahead. False means the order must not be sent."""
+    if os.environ.get("STORAGE_BACKEND", "local") != "dynamodb":
+        return True
+    try:
+        import boto3
+        from datetime import datetime, timedelta, timezone
+
+        when = datetime.now(timezone.utc) + timedelta(minutes=2)
+        name = f"sr-check-{card['id']}"
+        boto3.client("scheduler").create_schedule(
+            Name=name,
+            ScheduleExpression=f"at({when.strftime('%Y-%m-%dT%H:%M:%S')})",
+            FlexibleTimeWindow={"Mode": "OFF"},
+            ActionAfterCompletion="DELETE",
+            Target={
+                "Arn": os.environ["WORKER_ARN"],
+                "RoleArn": os.environ["SCHEDULER_ROLE_ARN"],
+                "Input": json.dumps({"job": "check_order", "card": card["id"], "user": current_user_id()}),
+            },
+        )
+        return True
+    except Exception as e:
+        log.error("could not create the order check: %s", type(e).__name__)
+        return False
+
+
+def current_user_id():
+    from agent.context import current_user
+    return current_user()
+
+
 def dispatch(interaction, reply):
     """Run one command for the current user (see user_context)."""
     data = interaction.get("data") or {}
     if interaction.get("type") == protocol.MODAL_SUBMIT:
         fields = _fields(data.get("components"))
-        if data.get("custom_id") == "ask_modal":
+        custom = data.get("custom_id") or ""
+        if custom == "ask_modal":
             _ask(fields.get("question", "").strip(), reply)
+        elif custom == "token_modal":
+            from brokers.indmoney.trading import IndstocksTrading, TradingError
+            from agent.context import current_user
+            try:
+                IndstocksTrading(current_user()).save_token(fields.get("token", ""))
+            except TradingError as e:
+                reply.answer(str(e))
+                return
+            reply.answer("Trading token saved. It expires at 7:00 AM IST.")
+        elif custom.startswith("edit_modal."):
+            _, card_id, version = custom.split(".")
+            try:
+                card = edit_card(card_id, version, fields.get("size"), fields.get("price"))
+            except ValueError as e:
+                reply.answer(str(e))
+                return
+            reply.answer(card_text(card), card_buttons(card))
         elif data.get("custom_id") == "connect_modal":
             try:
                 finish_broker_login(fields.get("address", ""))
@@ -188,6 +316,10 @@ def dispatch(interaction, reply):
                 reply.answer(str(e))
                 return
             reply.answer("INDmoney connected.")
+        return
+
+    if interaction.get("type") == protocol.BUTTON:
+        _button(data.get("custom_id") or "", reply)
         return
 
     name = data.get("name")
@@ -206,6 +338,10 @@ def dispatch(interaction, reply):
         reply.answer("Started a new conversation.")
     elif name == "status":
         reply.answer(_status())
+    elif name == "buy":
+        _draft(reply, options, "BUY")
+    elif name == "sell":
+        _draft(reply, options, "SELL")
     elif name == "settings":
         reply.answer(_settings(options))
     else:
@@ -288,6 +424,27 @@ def _bot_token():
     return os.environ["DISCORD_BOT_TOKEN"]
 
 
+def _morning_cards(token, user_id, items):
+    from agent.context import user_context
+    from discord_bot.dm import send_dm
+
+    with user_context(user_id):
+        for item in items:
+            try:
+                if item.get("kind") == "near_support":
+                    card = create_card(
+                        item["ticker"], "BUY", "MARKET",
+                        reason=f"Near support ${item['support']}",
+                        amount_usd=item.get("amount_usd"),
+                        stop=item.get("stop"), target=item.get("target"),
+                    )
+                else:
+                    continue
+            except ValueError:
+                continue
+            send_dm(token, user_id, card_text(card), card_buttons(card))
+
+
 def run_morning():
     """The scheduled daily job. Safe to run twice."""
     from discord_bot.dm import send_dm
@@ -296,9 +453,39 @@ def run_morning():
     token = _bot_token()
     approved = _approved()
     with _quiet():
-        outcome = deliver(sorted(approved), lambda user_id, text: send_dm(token, user_id, text))
+        outcome = deliver(
+            sorted(approved),
+            lambda user_id, text: send_dm(token, user_id, text),
+            send_cards=lambda user_id, items: _morning_cards(token, user_id, items),
+        )
     log.info("morning run: %s", outcome)
     return outcome
+
+
+def _scheduled_check(event):
+    """Safe to repeat. Does nothing if the card already has a result."""
+    from agent.context import user_context
+
+    user_id, card_id = str(event.get("user") or ""), str(event.get("card") or "")
+    if not user_id or not card_id:
+        return
+    with user_context(user_id), _quiet():
+        card = load(card_id)
+        if card and card.get("status") in ("sending", "unknown"):
+            check_card(card_id)
+    log.info("order check finished")
+
+
+def _scheduled_refresh(event):
+    from agent.context import user_context
+    from tools.holdings_aggregator import get_portfolio_snapshot
+
+    user_id = str(event.get("user") or "")
+    if not user_id:
+        return
+    with user_context(user_id), _quiet():
+        get_portfolio_snapshot(refresh=True)
+    log.info("holdings refreshed")
 
 
 def handler(event, context):
@@ -307,6 +494,10 @@ def handler(event, context):
     try:
         if isinstance(event, dict) and event.get("job") == "daily":
             return run_morning()
+        if isinstance(event, dict) and event.get("job") == "check_order":
+            return _scheduled_check(event)
+        if isinstance(event, dict) and event.get("job") == "refresh_holdings":
+            return _scheduled_refresh(event)
         _load_secrets()
         handle(event, _approved())
     finally:
