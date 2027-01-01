@@ -12,7 +12,7 @@ import httpx2
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
-from brokers.indmoney.auth import MCP_URL, UserTokenStorage, build_oauth_provider
+from brokers.indmoney.oauth import MCP_URL, access_token
 
 
 HTTP_TIMEOUT = httpx2.Timeout(30.0, read=120.0)
@@ -56,9 +56,9 @@ def _unwrap(result):
     return data
 
 
-async def _with_session(user_id, fn, open_browser=True):
-    oauth = build_oauth_provider(UserTokenStorage(user_id), open_browser=open_browser)
-    async with httpx2.AsyncClient(auth=oauth, timeout=HTTP_TIMEOUT) as http:
+async def _with_session(token, fn):
+    headers = {"Authorization": f"Bearer {token}"}
+    async with httpx2.AsyncClient(headers=headers, timeout=HTTP_TIMEOUT) as http:
         async with streamable_http_client(MCP_URL, http_client=http) as streams:
             read, write = streams[0], streams[1]
             async with ClientSession(read, write) as session:
@@ -77,29 +77,6 @@ def _run(coro):
         return ex.submit(asyncio.run, coro).result()
 
 
-def is_connected(user_id):
-    return UserTokenStorage(user_id).has_tokens()
-
-
-def token_status(user_id):
-    return UserTokenStorage(user_id).token_summary()
-
-
-def connect(user_id):
-    """Run (or refresh) the OAuth flow by making a trivial authenticated call."""
-    async def fn(session):
-        tools = await session.list_tools()
-        return [t.name for t in tools.tools]
-
-    tool_names = _run(_with_session(user_id, fn, open_browser=True))
-    return {"connected": True, "tools": tool_names, **token_status(user_id)}
-
-
-def disconnect(user_id):
-    UserTokenStorage(user_id).clear()
-    return {"connected": False}
-
-
 def list_tools(user_id):
     """Return [{name, description, inputSchema}] for every server tool."""
     async def fn(session):
@@ -113,7 +90,7 @@ def list_tools(user_id):
             for t in res.tools
         ]
 
-    return _run(_with_session(user_id, fn))
+    return _run(_with_session(access_token(user_id), fn))
 
 
 def call_tool(user_id, name, arguments=None):
@@ -123,4 +100,4 @@ def call_tool(user_id, name, arguments=None):
             raise RuntimeError(f"INDmoney tool {name} returned error: {_unwrap(res)}")
         return _unwrap(res)
 
-    return _run(_with_session(user_id, fn))
+    return _run(_with_session(access_token(user_id), fn))

@@ -4,9 +4,11 @@ Files under memory/.
 The local CLI user keeps the files directly in memory/, where they have always
 been. Every other user gets memory/users/<id>/.
 """
+import fcntl
 import json
 import os
 import tempfile
+from contextlib import contextmanager
 
 from agent.context import LOCAL_USER
 from storage.base import check_user_id, split_name
@@ -65,11 +67,14 @@ class LocalStorage:
         with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps(event, default=str) + "\n")
 
-    def read_events(self, user_id, name, limit):
+    def read_events(self, user_id, name, limit=None):
+        """The newest `limit` events, oldest first; all of them when None."""
         text = self.read_text(user_id, name, default="")
         lines = [line for line in text.splitlines() if line.strip()]
+        if limit is not None:
+            lines = lines[-max(1, int(limit)):]
         events = []
-        for line in lines[-max(1, int(limit)):]:
+        for line in lines:
             try:
                 events.append(json.loads(line))
             except json.JSONDecodeError:
@@ -93,3 +98,15 @@ class LocalStorage:
         path = self._path(user_id, name)
         if os.path.exists(path):
             os.remove(path)
+
+    @contextmanager
+    def lock(self, user_id, name):
+        """Only one holder at a time, across processes on this machine."""
+        path = self._path(user_id, f"{name}.lock")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            fcntl.flock(f, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(f, fcntl.LOCK_UN)

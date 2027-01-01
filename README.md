@@ -194,6 +194,19 @@ LLM_PROVIDER=composer python run_agent.py
 
 ---
 
+# INDmoney and Storage
+
+In `run_agent.py`, `/connect` signs in to INDmoney (paste back the address of the page that fails to load) and `/disconnect` removes the sign-in.
+
+Data is kept in `memory/` by default. With `STORAGE_BACKEND=dynamodb` it is kept in DynamoDB, encrypted:
+
+```
+python deploy/deploy.py storage                                    # create the table and key, once
+STORAGE_BACKEND=dynamodb python -m tools.export_data --user <id>   # download snapshots and history
+```
+
+---
+
 # Local LLM Integration
 
 The system runs using a local large language model via **Ollama**.

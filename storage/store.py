@@ -1,8 +1,24 @@
 """A storage backend bound to one user."""
+import os
+from functools import lru_cache
+
+import config
 from agent.context import current_user
 from storage.local import LocalStorage
 
-_backend = LocalStorage()
+
+@lru_cache(maxsize=1)
+def get_backend():
+    """STORAGE_BACKEND=local (default) or dynamodb."""
+    name = os.environ.get("STORAGE_BACKEND", "").strip().lower() or "local"
+    if name == "local":
+        return LocalStorage()
+    if name == "dynamodb":
+        from storage.dynamo import DynamoStorage
+
+        settings = config.section("storage")
+        return DynamoStorage.from_aws(settings["table"], settings["region"], settings["key_parameter"])
+    raise ValueError(f"STORAGE_BACKEND must be local or dynamodb, not {name!r}")
 
 
 class UserStore:
@@ -25,7 +41,7 @@ class UserStore:
     def append_event(self, name, event):
         self._backend.append_event(self.user_id, name, event)
 
-    def read_events(self, name, limit):
+    def read_events(self, name, limit=None):
         return self._backend.read_events(self.user_id, name, limit)
 
     def list_names(self, prefix):
@@ -37,7 +53,10 @@ class UserStore:
     def delete(self, name):
         self._backend.delete(self.user_id, name)
 
+    def lock(self, name):
+        return self._backend.lock(self.user_id, name)
+
 
 def user_store(user_id=None):
     """Store for `user_id`, or for the current user when omitted."""
-    return UserStore(_backend, current_user() if user_id is None else str(user_id))
+    return UserStore(get_backend(), current_user() if user_id is None else str(user_id))
