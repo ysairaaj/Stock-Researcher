@@ -85,10 +85,13 @@ class DynamoStorage:
         with self._io:
             return self.table.get_item(Key=key, ConsistentRead=True).get("Item")
 
-    def _put(self, key, text):
+    def _put(self, key, text, expires_at=None):
         body = self._seal(key, text)
+        item = {**key, "body": body}
+        if expires_at is not None:
+            item["expires_at"] = int(expires_at)
         with self._io:
-            self.table.put_item(Item={**key, "body": body})
+            self.table.put_item(Item=item)
 
     # ----- values -----
 
@@ -105,50 +108,25 @@ class DynamoStorage:
         return default if text is None else json.loads(text)
 
     def write_json(self, user_id, name, data):
-        self.write_text(user_id, name, json.dumps(data, default=str))
-        self._expire_with(user_id, name, data)
-
-    def _expire_with(self, user_id, name, data):
-        """Order cards carry expires_at; the table deletes them after that."""
-        if not isinstance(data, dict) or "expires_at" not in data:
-            return
         key = self._key(user_id, name)
-        with self._io:
-            self.table.update_item(
-                Key=key,
-                UpdateExpression="SET expires_at = :exp",
-                ExpressionAttributeValues={":exp": int(data["expires_at"])},
-            )
+        expires = data.get("expires_at") if isinstance(data, dict) else None
+        self._put(key, json.dumps(data, default=str), expires)
 
     def compare_and_write(self, user_id, name, expected, data):
         key = self._key(user_id, name)
         item = self._get(key)
         if item is None or json.loads(self._open(item)) != expected:
             return False
-        body = self._seal(key, json.dumps(data, default=str))
-        extra = {}
+        new_item = {**key, "body": self._seal(key, json.dumps(data, default=str))}
         if isinstance(data, dict) and "expires_at" in data:
-            extra = {
-                "UpdateExpression": "SET expires_at = :exp",
-                "ExpressionAttributeValues": {":old": item["body"], ":exp": int(data["expires_at"])},
-            }
+            new_item["expires_at"] = int(data["expires_at"])
         try:
             with self._io:
-                if extra:
-                    self.table.update_item(
-                        Key=key,
-                        UpdateExpression="SET body = :body, expires_at = :exp",
-                        ConditionExpression="body = :old",
-                        ExpressionAttributeValues={
-                            ":body": body, ":old": item["body"], ":exp": int(data["expires_at"]),
-                        },
-                    )
-                else:
-                    self.table.put_item(
-                        Item={**key, "body": body},
-                        ConditionExpression="body = :old",
-                        ExpressionAttributeValues={":old": item["body"]},
-                    )
+                self.table.put_item(
+                    Item=new_item,
+                    ConditionExpression="body = :old",
+                    ExpressionAttributeValues={":old": item["body"]},
+                )
         except self.table.meta.client.exceptions.ConditionalCheckFailedException:
             return False
         return True
