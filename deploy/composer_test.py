@@ -9,7 +9,6 @@ Uses CURSOR_API_KEY from .env and bills that account. It runs in a temporary
 folder with a made-up portfolio, so no real holdings or chat history are read,
 sent or changed.
 """
-import json
 import os
 import shutil
 import sys
@@ -22,7 +21,9 @@ sys.path.insert(0, ROOT)
 from cursor_sdk import Agent, AgentOptions, LocalAgentOptions, ModelParameterValue, ModelSelection
 
 import agent.agent_controller as controller
+from agent.context import LOCAL_USER, user_context
 import tools.holdings_aggregator as holdings
+from storage import user_store
 
 QUESTIONS = [
     "What can you help me with?",
@@ -82,13 +83,11 @@ def use_sample_portfolio():
             "brokers": ["sample"],
         })
     holdings.get_adapters = lambda *_: []
-    os.makedirs("memory", exist_ok=True)
-    with open(holdings.CACHE_FILE, "w", encoding="utf-8") as f:
-        json.dump({
-            "cache_key": "", "market": "US", "holdings": items,
-            "cash_available": 5000.0, "cash_source": "sample", "brokers": ["sample"],
-            "as_of": "sample", "fetched_at_epoch": time.time(),
-        }, f)
+    user_store().write_json(holdings.CACHE_FILE, {
+        "cache_key": "", "market": "US", "holdings": items,
+        "cash_available": 5000.0, "cash_source": "sample", "brokers": ["sample"],
+        "as_of": "sample", "fetched_at_epoch": time.time(),
+    })
 
 
 def main():
@@ -105,19 +104,20 @@ def main():
             shutil.copy(settings, "memory")
         controller.ask_llm = make_ask(workdir)
 
-        for question in sys.argv[1:] or QUESTIONS:
-            # Fresh history and portfolio, so each question is measured alone.
-            if os.path.exists("memory/conversation.json"):
-                os.remove("memory/conversation.json")
-            use_sample_portfolio()
-            print(f"\n{'=' * 70}\nQUESTION: {question}\n{'=' * 70}")
-            before, started = len(calls), time.time()
-            try:
-                answer = controller.run_agent(question)
-            except Exception as e:
-                answer = f"FAILED: {type(e).__name__}: {e}"
-            print(f"\nANSWER:\n{answer}")
-            print(f"\n-> {len(calls) - before} model calls, {time.time() - started:.1f}s total")
+        with user_context(LOCAL_USER):
+            for question in sys.argv[1:] or QUESTIONS:
+                # Fresh history and portfolio, so each question is measured alone.
+                if os.path.exists("memory/conversation.json"):
+                    os.remove("memory/conversation.json")
+                use_sample_portfolio()
+                print(f"\n{'=' * 70}\nQUESTION: {question}\n{'=' * 70}")
+                before, started = len(calls), time.time()
+                try:
+                    answer = controller.run_agent(question)
+                except Exception as e:
+                    answer = f"FAILED: {type(e).__name__}: {e}"
+                print(f"\nANSWER:\n{answer}")
+                print(f"\n-> {len(calls) - before} model calls, {time.time() - started:.1f}s total")
 
         if calls:
             print(f"\nModel used: {calls[-1]['model']}")

@@ -11,11 +11,9 @@ three pieces it needs from us:
 - a callback handler: a tiny local HTTP server that catches the redirect to
   http://localhost:<port>/callback and extracts code/state.
 
-The only secret on disk is memory/indmoney_oauth.json (gitignored).
+Tokens are kept per user in storage as indmoney_oauth.json (gitignored).
 """
 import asyncio
-import json
-import os
 import threading
 import time
 import webbrowser
@@ -27,13 +25,15 @@ from pydantic import AnyUrl
 from mcp.client.auth import OAuthClientProvider, AuthorizationCodeResult
 from mcp.shared.auth import OAuthClientInformationFull, OAuthClientMetadata, OAuthToken
 
+from storage import user_store
+
 
 MCP_URL = "https://mcp.indmoney.com/mcp"
 # INDmoney's protected-resource metadata declares the resource as the full
 # /mcp URL, so the provider's server_url must match it exactly.
 SERVER_URL = MCP_URL
 
-TOKEN_FILE = os.path.join("memory", "indmoney_oauth.json")
+TOKEN_FILE = "indmoney_oauth.json"
 
 CALLBACK_HOST = "localhost"
 CALLBACK_PORT = 8765
@@ -50,22 +50,17 @@ LOGIN_TIMEOUT_SECONDS = 300
 # Token storage
 # ---------------------------------------------------------------------------
 
-class FileTokenStorage:
-    """Persist OAuth tokens and client registration to a JSON file."""
+class UserTokenStorage:
+    """One user's OAuth tokens and client registration."""
 
-    def __init__(self, path=TOKEN_FILE):
-        self.path = path
+    def __init__(self, user_id):
+        self.store = user_store(user_id)
 
     def _read(self):
-        if not os.path.exists(self.path):
-            return {}
-        with open(self.path, "r", encoding="utf-8") as f:
-            return json.load(f)
+        return self.store.read_json(TOKEN_FILE, default={})
 
     def _write(self, data):
-        os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
-        with open(self.path, "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=2)
+        self.store.write_json(TOKEN_FILE, data)
 
     async def get_tokens(self):
         data = self._read().get("tokens")
@@ -104,8 +99,7 @@ class FileTokenStorage:
         }
 
     def clear(self):
-        if os.path.exists(self.path):
-            os.remove(self.path)
+        self.store.delete(TOKEN_FILE)
 
 
 # ---------------------------------------------------------------------------
@@ -174,8 +168,7 @@ def _wait_for_callback_blocking(state, timeout):
 # Provider factory
 # ---------------------------------------------------------------------------
 
-def build_oauth_provider(storage=None, open_browser=True):
-    storage = storage or FileTokenStorage()
+def build_oauth_provider(storage, open_browser=True):
     state = _CallbackState()
 
     async def redirect_handler(authorization_url):

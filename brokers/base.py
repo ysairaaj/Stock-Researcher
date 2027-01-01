@@ -34,6 +34,8 @@ class BrokerAdapter(Protocol):
     name: str
     supported_markets: List[str]
 
+    def __init__(self, user_id: str): ...  # an adapter serves exactly one user
+
     def is_connected(self) -> bool: ...
 
     def connect(self) -> dict: ...

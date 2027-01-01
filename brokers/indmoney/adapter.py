@@ -41,16 +41,17 @@ class IndmoneyAdapter:
     name = "indmoney"
     supported_markets = ["US"]
 
-    def __init__(self):
+    def __init__(self, user_id):
+        self.user_id = user_id
         self._last_fx = None  # INR per USD implied by the last holdings fetch
 
     # ----- connection -----
 
     def is_connected(self):
-        return client.is_connected()
+        return client.is_connected(self.user_id)
 
     def connect(self):
-        return client.connect()
+        return client.connect(self.user_id)
 
     # ----- holdings -----
 
@@ -58,7 +59,7 @@ class IndmoneyAdapter:
         if market != "US":
             raise ValueError(f"{self.name} adapter supports US only, got {market}")
 
-        payload = client.call_tool("networth_holdings", {"asset_type": US_HOLDINGS_ASSET_TYPE})
+        payload = client.call_tool(self.user_id, "networth_holdings", {"asset_type": US_HOLDINGS_ASSET_TYPE})
         rows = payload.get("holdings", []) if isinstance(payload, dict) else (payload or [])
 
         as_of = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -121,7 +122,7 @@ class IndmoneyAdapter:
         if market != "US":
             return None
 
-        snap = client.call_tool("networth_snapshot", {})
+        snap = client.call_tool(self.user_id, "networth_snapshot", {})
         if not isinstance(snap, dict):
             return None
 
@@ -161,7 +162,7 @@ class IndmoneyAdapter:
         if market != "US":
             raise ValueError(f"{self.name} adapter supports US watchlist only, got {market}")
 
-        payload = client.call_tool("user_watchlist", {"type": "us"})
+        payload = client.call_tool(self.user_id, "user_watchlist", {"type": "us"})
         lists = []
         tickers = []
         seen = set()

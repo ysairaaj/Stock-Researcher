@@ -1,8 +1,9 @@
 import json
 
+import config
 from agent.llm_interface import ask_llm
 from agent.tool_registry import TOOLS
-from agent.memory_engine import load_conversation, add_message
+from agent.memory_engine import load_conversation, add_message, compact_conversation
 
 
 SYSTEM_PROMPT = """
@@ -289,7 +290,8 @@ TOOLS AND PARAMETERS
 11) get_portfolio_snapshot
     - description: LIVE US-stock portfolio from the connected broker(s):
       holdings, totals, cash and concentration. This is the only source of
-      portfolio size / cash / positions. Cached for 15 minutes.
+      portfolio size / cash / positions. Cached for up to __HOLDINGS_HOURS__ hours;
+      pass refresh=true when the user says they have just traded.
     - args:
         - broker (str, optional, default "all"; or "indmoney")
         - refresh (bool, optional, default false; true forces a fresh fetch)
@@ -347,7 +349,7 @@ TOOLS AND PARAMETERS
 13d) research_portfolio
     - description: CODE-OWNED full research of live holdings + watchlist. Runs
       regime, compact quick scan, ranking, then sequential deep dives. Writes
-      memory/reports/{run_id}/report.json and per-ticker files. Prefer this for
+      a saved report and per-ticker files. Prefer this for
       any "analyze all my holdings / portfolio / watchlist" request.
     - args:
         - include_watchlist (bool, optional, default true)
@@ -360,7 +362,7 @@ TOOLS AND PARAMETERS
 
 14) get_watchlist
     - description: Live US watchlist from INDmoney (user_watchlist type=us),
-      merged with any local extras. Falls back to memory/watchlist.json only
+      merged with any local extras. Falls back to the local watchlist only
       when the broker is not connected.
     - args:
         - broker (str, optional, default "indmoney")
@@ -574,7 +576,7 @@ def render_system_prompt():
 
     block = "\n".join([
         "CURRENT RISK SETTINGS",
-        "Loaded from memory/risk_settings.json when this prompt is built. Use these",
+        "Loaded from the saved settings when this prompt is built. Use these",
         "numbers as the defaults. Change them with set_risk_settings; the next request",
         "is built from the saved values.",
         f"- risk per trade: {_fmt_num(risk * 100)}% of portfolio (risk_percent={_fmt_num(risk)})",
@@ -594,6 +596,7 @@ def render_system_prompt():
         .replace("__TARGET_PCT__", _fmt_num(target))
         .replace("__RR__", rr)
         .replace("__RISK_PERCENT__", _fmt_num(risk))
+        .replace("__HOLDINGS_HOURS__", _fmt_num(config.get("freshness_hours", "holdings")))
     )
 
 
@@ -880,9 +883,27 @@ def run_research_portfolio_flow(user_query, model=None):
     return answer
 
 
+def _summarise_session(messages, max_chars, model=None):
+    """Ask the LLM to shorten the older part of a session."""
+    transcript = "\n".join(f"{m['role']}: {m['content']}" for m in messages)
+    prompt = (
+        f"Summarise this earlier part of a chat with a stock research assistant in at most "
+        f"{max_chars} characters. Keep the tickers, numbers, decisions, the user's preferences "
+        "and any open questions. Reply with ONLY this JSON: {\"summary\": \"...\"}\n\n"
+        f"CHAT:\n{transcript}\n"
+    )
+    raw = ask_llm(prompt, model)
+    data = _extract_json_object(raw or "")
+    if isinstance(data, dict):
+        return str(data.get("summary") or data.get("final_answer") or "")
+    return raw
+
+
 def run_agent(user_query, model=None):
+    """Answer one message for the current user (see agent/context.py)."""
 
     add_message("user", user_query)
+    compact_conversation(lambda messages, size: _summarise_session(messages, size, model))
 
     if needs_research_portfolio(user_query):
         return run_research_portfolio_flow(user_query, model=model)

@@ -1,0 +1,43 @@
+"""A storage backend bound to one user."""
+from agent.context import current_user
+from storage.local import LocalStorage
+
+_backend = LocalStorage()
+
+
+class UserStore:
+    def __init__(self, backend, user_id):
+        self._backend = backend
+        self.user_id = user_id
+
+    def read_json(self, name, default=None):
+        return self._backend.read_json(self.user_id, name, default)
+
+    def write_json(self, name, data):
+        self._backend.write_json(self.user_id, name, data)
+
+    def read_text(self, name, default=None):
+        return self._backend.read_text(self.user_id, name, default)
+
+    def write_text(self, name, text):
+        self._backend.write_text(self.user_id, name, text)
+
+    def append_event(self, name, event):
+        self._backend.append_event(self.user_id, name, event)
+
+    def read_events(self, name, limit):
+        return self._backend.read_events(self.user_id, name, limit)
+
+    def list_names(self, prefix):
+        return self._backend.list_names(self.user_id, prefix)
+
+    def exists(self, name):
+        return self._backend.exists(self.user_id, name)
+
+    def delete(self, name):
+        self._backend.delete(self.user_id, name)
+
+
+def user_store(user_id=None):
+    """Store for `user_id`, or for the current user when omitted."""
+    return UserStore(_backend, current_user() if user_id is None else str(user_id))

@@ -1,15 +1,14 @@
 """
 Code-owned portfolio + watchlist research pipeline.
 
-Runs a fixed checklist, writes progress to memory/reports/{run_id}/todos.json,
+Runs a fixed checklist, writes progress to the user's reports/{run_id}/todos.json,
 stores full per-ticker detail under tickers/, and keeps report.json compact.
 """
-import json
-import os
 import time
 import uuid
 from datetime import datetime, timezone
 
+from storage import is_safe_segment, user_store
 from tools.holdings_aggregator import get_portfolio_snapshot, fetch_watchlist
 from tools.regime_engine import detect_market_regime
 from tools.scanner_engine import scan_stocks, analyze_ticker
@@ -18,36 +17,24 @@ from tools.ath_tools import check_distance_from_ath
 from tools.backtest_engine import backtest_strategy
 from tools.trade_planner import plan_trade, _load_settings
 
-REPORTS_DIR = os.path.join("memory", "reports")
-LATEST_POINTER = os.path.join(REPORTS_DIR, "latest.json")
+REPORTS_DIR = "reports"
+LATEST_POINTER = f"{REPORTS_DIR}/latest.json"
 
 
 # ---------------------------------------------------------------------------
-# Filesystem helpers
+# Storage helpers
 # ---------------------------------------------------------------------------
 
 def _run_dir(run_id):
-    return os.path.join(REPORTS_DIR, run_id)
+    return f"{REPORTS_DIR}/{run_id}"
 
 
-def _ensure_dirs(run_id):
-    base = _run_dir(run_id)
-    os.makedirs(os.path.join(base, "tickers"), exist_ok=True)
-    os.makedirs(os.path.join(base, "narrative"), exist_ok=True)
-    return base
+def _write_json(name, data):
+    user_store().write_json(name, data)
 
 
-def _write_json(path, data):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=2, default=str)
-
-
-def _read_json(path):
-    if not os.path.exists(path):
-        return None
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
+def _read_json(name):
+    return user_store().read_json(name)
 
 
 def _set_latest(run_id):
@@ -59,12 +46,10 @@ def _now():
 
 
 def _resolve_run_id(run_id=None):
-    if run_id:
-        return run_id
-    latest = _read_json(LATEST_POINTER)
-    if latest and latest.get("run_id"):
-        return latest["run_id"]
-    return None
+    """The given or latest run. None if there is none or the ID is malformed."""
+    if not run_id:
+        run_id = (_read_json(LATEST_POINTER) or {}).get("run_id")
+    return run_id if run_id and is_safe_segment(run_id) else None
 
 
 # ---------------------------------------------------------------------------
@@ -81,12 +66,12 @@ def _init_todos(run_id, deep_tickers_planned=None):
         {"id": "finalize_report", "status": "pending", "detail": ""},
     ]
     data = {"run_id": run_id, "steps": steps, "updated_at": _now()}
-    _write_json(os.path.join(_run_dir(run_id), "todos.json"), data)
+    _write_json(f"{_run_dir(run_id)}/todos.json", data)
     return data
 
 
 def _update_todo(run_id, step_id, status, detail="", tickers=None):
-    path = os.path.join(_run_dir(run_id), "todos.json")
+    path = f"{_run_dir(run_id)}/todos.json"
     data = _read_json(path) or _init_todos(run_id)
     for step in data["steps"]:
         if step["id"] == step_id:
@@ -98,7 +83,7 @@ def _update_todo(run_id, step_id, status, detail="", tickers=None):
     data["updated_at"] = _now()
     _write_json(path, data)
     # Mirror pointer for older agent_todos.json readers
-    _write_json(os.path.join("memory", "agent_todos.json"), {
+    _write_json("agent_todos.json", {
         "active_run_id": run_id,
         "updated_at": data["updated_at"],
         "steps": data["steps"],
@@ -107,7 +92,7 @@ def _update_todo(run_id, step_id, status, detail="", tickers=None):
 
 
 def _mark_deep_ticker(run_id, ticker, status, detail=""):
-    path = os.path.join(_run_dir(run_id), "todos.json")
+    path = f"{_run_dir(run_id)}/todos.json"
     data = _read_json(path) or {}
     for step in data.get("steps", []):
         if step["id"] != "deep_dive":
@@ -363,7 +348,6 @@ def research_portfolio(
     )
 
     run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + "-" + uuid.uuid4().hex[:8]
-    _ensure_dirs(run_id)
     _set_latest(run_id)
     _init_todos(run_id)
     t0 = time.time()
@@ -412,7 +396,7 @@ def research_portfolio(
     for row in quick:
         row["score"] = score_row(row)
     quick.sort(key=lambda r: r.get("score", 0), reverse=True)
-    _write_json(os.path.join(_run_dir(run_id), "quick_scan.json"), quick)
+    _write_json(f"{_run_dir(run_id)}/quick_scan.json", quick)
     _update_todo(run_id, "quick_scan", "done", f"{len(quick)} tickers")
 
     # 4. Rank
@@ -450,8 +434,8 @@ def research_portfolio(
             detail["summary"]["action"] = action
             detail["summary"]["action_reason"] = reason
             detail["action"] = action
-            path = os.path.join("tickers", f"{t}.json")
-            _write_json(os.path.join(_run_dir(run_id), path), detail)
+            path = f"tickers/{t}.json"
+            _write_json(f"{_run_dir(run_id)}/{path}", detail)
             deep_summaries.append({
                 "ticker": t,
                 "source": source,
@@ -543,7 +527,7 @@ def research_portfolio(
         "deep_dives": deep_summaries,
         "suggestions": suggestions,
     }
-    _write_json(os.path.join(_run_dir(run_id), "report.json"), report)
+    _write_json(f"{_run_dir(run_id)}/report.json", report)
     _update_todo(run_id, "finalize_report", "done", f"elapsed={report['elapsed_sec']}s")
 
     print(
@@ -562,7 +546,7 @@ def get_research_status(run_id=None):
     run_id = _resolve_run_id(run_id)
     if not run_id:
         return {"error": "no_research_run"}
-    todos = _read_json(os.path.join(_run_dir(run_id), "todos.json"))
+    todos = _read_json(f"{_run_dir(run_id)}/todos.json")
     if not todos:
         return {"error": "todos_missing", "run_id": run_id}
     steps = todos.get("steps", [])
@@ -582,11 +566,12 @@ def get_research_ticker(ticker, run_id=None, full=False):
     if not run_id:
         return {"error": "no_research_run"}
     ticker = ticker.upper()
-    path = os.path.join(_run_dir(run_id), "tickers", f"{ticker}.json")
-    data = _read_json(path)
+    if not is_safe_segment(ticker):
+        return {"error": "bad_ticker", "ticker": ticker}
+    data = _read_json(f"{_run_dir(run_id)}/tickers/{ticker}.json")
     if not data:
         # Fall back to quick_scan row
-        report = _read_json(os.path.join(_run_dir(run_id), "report.json")) or {}
+        report = _read_json(f"{_run_dir(run_id)}/report.json") or {}
         row = next((r for r in report.get("quick_scan", []) if r.get("ticker") == ticker), None)
         if row:
             return {"run_id": run_id, "ticker": ticker, "summary": row, "deep": False}
@@ -607,7 +592,7 @@ def get_research_report(run_id=None):
     run_id = _resolve_run_id(run_id)
     if not run_id:
         return {"error": "no_research_run"}
-    report = _read_json(os.path.join(_run_dir(run_id), "report.json"))
+    report = _read_json(f"{_run_dir(run_id)}/report.json")
     if not report:
         return {"error": "report_missing", "run_id": run_id}
     return report
@@ -619,10 +604,7 @@ def save_research_narrative(ticker, text, run_id=None):
     if not run_id:
         return {"error": "no_research_run"}
     ticker = ticker.upper()
-    path = os.path.join(_run_dir(run_id), "narrative", f"{ticker}.md")
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(text.strip() + "\n")
+    user_store().write_text(f"{_run_dir(run_id)}/narrative/{ticker}.md", text.strip() + "\n")
     return {"run_id": run_id, "ticker": ticker, "file": f"narrative/{ticker}.md"}
 
 
@@ -630,12 +612,9 @@ def load_research_narratives(run_id=None):
     run_id = _resolve_run_id(run_id)
     if not run_id:
         return {}
-    folder = os.path.join(_run_dir(run_id), "narrative")
-    if not os.path.isdir(folder):
-        return {}
     out = {}
-    for name in os.listdir(folder):
+    for name in user_store().list_names(f"{_run_dir(run_id)}/narrative"):
         if name.endswith(".md"):
-            with open(os.path.join(folder, name), "r", encoding="utf-8") as f:
-                out[name[:-3]] = f.read().strip()
+            ticker = name.rsplit("/", 1)[-1][:-3]
+            out[ticker] = (user_store().read_text(name) or "").strip()
     return out
