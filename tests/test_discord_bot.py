@@ -173,9 +173,14 @@ class WorkerTest(WithKey, local.TempMemory):
     def test_settings_stay_within_the_ceiling(self):
         self.assertIn("at most", self.send(command("settings", id="1", max_order_usd=50000)).text)
         text = self.send(command("settings", id="2", max_order_usd=750, risk_percent=1)).text
+        self.assertIn("Brokerage plan: A", text)
         self.assertIn("Order limit: $750", text)
         self.assertIn("Risk per trade: 1%", text)
+        plan = self.send(command("settings", id="5", brokerage_plan="B")).text
+        self.assertIn("Brokerage plan: B", plan)
+        self.assertIn("Brokerage plan: B", self.send(command("settings", id="6")).text)
         self.assertIn("Order limit: $2,000", self.send(command("settings", user=BOB, id="3")).text)
+        self.assertIn("Brokerage plan: A", self.send(command("settings", user=BOB, id="4")).text)
 
 
 class ReplyTest(unittest.TestCase):

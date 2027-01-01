@@ -78,6 +78,11 @@ def _daily_limit():
     return int(preferences.get("daily_questions") or config.get("limits", "daily_questions"))
 
 
+def _brokerage_plan():
+    preferences = user_store().read_json("preferences.json", default={})
+    return str(preferences.get("brokerage_plan") or config.get("orders", "default_plan")).upper()
+
+
 def _used_today():
     usage = user_store().read_json(USAGE_FILE, default={})
     return usage.get("used", 0) if usage.get("day") == _today() else 0
@@ -188,7 +193,8 @@ def _settings(options):
             return f"Could not change that: {result['error']}"
 
     risk = get_risk_settings()
-    return (f"Order limit: ${max_order_usd():,.0f}\n"
+    return (f"Brokerage plan: {_brokerage_plan()}\n"
+            f"Order limit: ${max_order_usd():,.0f}\n"
             f"Risk per trade: {risk['risk_percent'] * 100:g}%\n"
             f"Largest position: {risk['max_position_pct'] * 100:g}%\n"
             f"Questions a day: {_daily_limit()}")
