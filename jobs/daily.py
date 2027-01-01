@@ -25,9 +25,9 @@ from tools.trade_planner import max_order_usd, plan_trade
 
 LATEST_SUMMARY_FILE = "daily/latest.json"
 REGIME_SYMBOL = "SPY"
-MAX_OPPORTUNITIES = 5
 MOVERS = 3
 SOLID = ("STRONG", "MEDIUM")
+SELL_FRACTION = 0.5
 
 
 def _load_account(user_id):
@@ -116,49 +116,114 @@ def _near_support(ticker):
     return {"close": closes["close"], "support": round(support["price"], 2), "distance_pct": round(distance, 2)}
 
 
+def _target_pct():
+    return float(config.section("risk_defaults")["default_target_pct"])
+
+
+def _take_profit(holding, failed):
+    """
+    Sell half the current position once price is 30% above the average buy.
+    Fractional US shares are kept. A holding of 1 share or less is sold in full.
+    """
+    ticker = holding["ticker"]
+    if ticker in failed:
+        return None
+    avg = float(holding.get("avg_price") or 0)
+    closes = _last_two_closes(ticker)
+    price = closes["close"] if closes else float(holding.get("current_price") or 0)
+    held = float(holding.get("quantity") or 0)
+    if avg <= 0 or price <= 0 or held <= 0 or price < avg * (1 + _target_pct() / 100):
+        return None
+    # A holding of 1 share or less is sold in full, using the live quantity at Confirm.
+    # A larger holding is sold as half its current dollar value, rounded down to the cent,
+    # so the order never asks for more shares than are owned.
+    sell_all = held <= 1
+    amount = None if sell_all else math.floor(price * held * SELL_FRACTION * 100) / 100
+    if not sell_all and amount <= 0:
+        return None
+    return {
+        "kind": "take_profit",
+        "ticker": ticker,
+        "avg_price": round(avg, 2),
+        "close": round(price, 2),
+        "gain_pct": round((price - avg) / avg * 100, 2),
+        "shares": held if sell_all else None,
+        "amount_usd": amount,
+        "held": held,
+        "sell_all": sell_all,
+    }
+
+
+def _buy_idea(ticker, near, cash, limit, held=False):
+    plan = plan_trade(ticker, near["close"])
+    if plan.get("decision") not in ("fit", "reduce"):
+        return None
+    constraints = plan.get("constraints_applied") or []
+    # Never more than the cash, or than one order may be. Rounded down.
+    amount = math.floor(min(plan["position_value"], limit, cash) * 100) / 100
+    if amount <= 0:
+        return None
+    return {
+        "kind": "near_support",
+        "ticker": ticker,
+        "held": held,
+        "close": round(near["close"], 2),
+        "support": near["support"],
+        "distance_pct": near["distance_pct"],
+        "decision": plan.get("decision"),
+        "cash_cut": plan.get("decision") == "reduce" and "cash" in constraints,
+        "amount_usd": amount,
+        "stop": round(plan["stop_loss"], 2),
+        "target": round(plan["target_price"], 2),
+    }
+
+
 def _opportunities(snapshot, watchlist, failed):
     """
-    Holdings that closed below support, then watchlist stocks near support that
-    the risk rules leave room to buy. Also counts those with no room.
+    Holdings and watchlist: sells at the target, holdings that broke support,
+    then adds or new buys near support that plan_trade accepts.
     """
-    held = {h["ticker"] for h in snapshot["holdings"]}
+    held = {h["ticker"]: h for h in snapshot["holdings"]}
     cash = snapshot["totals"]["cash_available"]
-    broke, buys, no_room = [], [], 0
+    sells, broke, buys, no_room = [], [], [], 0
     limit = max_order_usd()
 
-    for ticker in sorted(held - failed):
+    for ticker, holding in sorted(held.items()):
         try:
+            profit = _take_profit(holding, failed)
+            if profit:
+                sells.append(profit)
+            if ticker in failed:
+                continue
             found = _broke_support(ticker)
             if found:
                 broke.append({"kind": "broke_support", "ticker": ticker, **found})
+            near = _near_support(ticker)
+            if not near:
+                continue
+            idea = _buy_idea(ticker, near, cash, limit, held=True)
+            if idea:
+                buys.append(idea)
+            else:
+                no_room += 1
         except Exception as e:
             print(f"[daily] could not check {ticker}: {e}")
 
-    for ticker in sorted(set(watchlist) - held - failed):
+    for ticker in sorted(set(watchlist) - set(held) - failed):
         try:
             near = _near_support(ticker)
             if not near:
                 continue
-            plan = plan_trade(ticker, near["close"])
-            if plan.get("decision") not in ("fit", "reduce"):
+            idea = _buy_idea(ticker, near, cash, limit, held=False)
+            if idea:
+                buys.append(idea)
+            else:
                 no_room += 1
-                continue
-            buys.append({
-                "kind": "near_support",
-                "ticker": ticker,
-                "close": round(near["close"], 2),
-                "support": near["support"],
-                "distance_pct": near["distance_pct"],
-                # Never more than the cash, or than one order may be. Rounded down.
-                "amount_usd": math.floor(min(plan["position_value"], limit, cash) * 100) / 100,
-                "stop": round(plan["stop_loss"], 2),
-                "target": round(plan["target_price"], 2),
-            })
         except Exception as e:
             print(f"[daily] could not check {ticker}: {e}")
 
     buys.sort(key=lambda b: b["distance_pct"])
-    return (broke + buys)[:MAX_OPPORTUNITIES], no_room
+    return sells + broke + buys, no_room
 
 
 def _summarise(account, failed):
@@ -221,11 +286,22 @@ def format_summary(report):
                 f"- {item['ticker']} (held) closed at ${item['close']:,.2f}, "
                 f"below support ${item['level']:,.2f}"
             )
-        else:
+        elif item["kind"] == "take_profit":
             lines.append(
-                f"- {item['ticker']} at ${item['close']:,.2f} is {item['distance_pct']}% above support "
+                f"- {item['ticker']} (held) is {item['gain_pct']}% above the average buy "
+                f"${item['avg_price']:,.2f}. Sell card: "
+                + ("all shares" if item.get("sell_all") else f"${item['amount_usd']:,.2f}")
+                + f" of {item['held']:g} shares"
+            )
+        else:
+            owned = " (held)" if item.get("held") else ""
+            cut = " Cash cut the size." if item.get("cash_cut") else (
+                " Size was reduced by the risk limits." if item.get("decision") == "reduce" else ""
+            )
+            lines.append(
+                f"- {item['ticker']}{owned} at ${item['close']:,.2f} is {item['distance_pct']}% above support "
                 f"${item['support']:,.2f}. Up to ${item['amount_usd']:,.2f} "
-                f"(stop ${item['stop']:,.2f}, target ${item['target']:,.2f})"
+                f"(stop ${item['stop']:,.2f}, target ${item['target']:,.2f}).{cut}"
             )
     amounts = [i["amount_usd"] for i in report["opportunities"] if i["kind"] == "near_support"]
     if portfolio and len(amounts) > 1 and sum(amounts) > portfolio["cash"]:

@@ -481,6 +481,16 @@ def _morning_cards(token, user_id, items):
                         amount_usd=item.get("amount_usd"),
                         stop=item.get("stop"), target=item.get("target"),
                     )
+                elif item.get("kind") == "take_profit":
+                    card = create_card(
+                        item["ticker"], "SELL", "MARKET",
+                        reason=(f"{item['gain_pct']}% above the average buy ${item['avg_price']}. "
+                                + ("Selling the whole holding." if item.get("sell_all")
+                                   else "Selling half the current dollar value.")),
+                        shares=item.get("shares"),
+                        amount_usd=item.get("amount_usd"),
+                        sell_all=bool(item.get("sell_all")),
+                    )
                 else:
                     continue
             except ValueError:

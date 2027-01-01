@@ -110,6 +110,34 @@ class OrderTest(local.TempMemory):
                 cards.confirm(card["id"], card["version"], schedule_check=lambda c: True)
         self.assertEqual(self.broker.placed, [])
 
+    def test_a_market_sell_card_can_be_drafted_from_shares(self):
+        with user_context(local.ALICE):
+            card = cards.create_card("AAPL", "SELL", "MARKET", shares=1)
+        self.assertEqual((card["side"], card["shares"], card["order_type"]), ("SELL", 1.0, "MARKET"))
+
+    def test_sell_all_uses_the_live_quantity(self):
+        with user_context(local.ALICE):
+            card = cards.create_card("AAPL", "SELL", "MARKET", sell_all=True, reason="Sell all")
+            cards.review(card["id"], card["version"])
+            card = cards.load(card["id"])
+        with mock.patch.dict(os.environ, {"ORDERS_ENABLED": "true", "ORDERS_ALLOWED_USERS": local.ALICE}), user_context(local.ALICE):
+            placed, _ = cards.confirm(card["id"], card["version"], schedule_check=lambda c: True)
+        self.assertEqual(self.broker.placed[0]["quantity"], 2.0)
+        self.assertNotIn("amount", self.broker.placed[0])
+        self.assertEqual(placed["shares"], 2.0)
+
+    def test_editing_a_sell_all_card_uses_the_new_share_count(self):
+        with user_context(local.ALICE):
+            card = cards.create_card("AAPL", "SELL", "MARKET", sell_all=True, shares=2, reason="Sell all")
+            cards.edit_card(card["id"], card["version"], 1, None)
+            card = cards.load(card["id"])
+            self.assertFalse(card["sell_all"])
+            cards.review(card["id"], card["version"])
+            card = cards.load(card["id"])
+        with mock.patch.dict(os.environ, {"ORDERS_ENABLED": "true", "ORDERS_ALLOWED_USERS": local.ALICE}), user_context(local.ALICE):
+            cards.confirm(card["id"], card["version"], schedule_check=lambda c: True)
+        self.assertEqual(self.broker.placed[0]["quantity"], 1.0)
+
     def test_over_limit_card_is_refused(self):
         with user_context(local.ALICE):
             with self.assertRaises(ValueError):
