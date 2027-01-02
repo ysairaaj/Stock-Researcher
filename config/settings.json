@@ -45,7 +45,10 @@
   },
   "model": {
     "composer": "composer-2.5",
-    "composer_fast": false
+    "composer_fast": false,
+    "input_usd_per_million": 0.50,
+    "cache_read_usd_per_million": 0.20,
+    "output_usd_per_million": 2.50
   },
   "risk_defaults": {
     "risk_percent": 0.02,

@@ -53,4 +53,6 @@ def ask_composer(prompt, model_override=None):
     usage = result.usage
     if usage:
         print(f"[model] {model}: {usage.input_tokens} tokens in, {usage.output_tokens} out")
+        from tools.spend import record_model_usage
+        record_model_usage(usage)
     return result.result or ""

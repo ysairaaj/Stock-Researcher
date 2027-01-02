@@ -15,8 +15,8 @@ import config
 from agent.llm_interface import ask_llm
 
 
-def run_result(status="finished", text='{"final_answer": "ok"}'):
-    return SimpleNamespace(status=status, result=text, error_message="boom", usage=None)
+def run_result(status="finished", text='{"final_answer": "ok"}', usage=None):
+    return SimpleNamespace(status=status, result=text, error_message="boom", usage=usage)
 
 
 class ProviderTest(unittest.TestCase):
@@ -45,6 +45,14 @@ class ProviderTest(unittest.TestCase):
         self.assertEqual([(p.id, p.value) for p in options.model.params], [("fast", "false")])
         self.assertEqual(options.tools, [])
         self.assertEqual(os.listdir(options.local.cwd), [])
+
+    def test_composer_usage_is_recorded_for_spend(self):
+        used = SimpleNamespace(input_tokens=10, output_tokens=2, cache_read_tokens=0, cache_write_tokens=0)
+        with self.env(LLM_PROVIDER="composer", CURSOR_API_KEY="key"), \
+             mock.patch("cursor_sdk.Agent.prompt", return_value=run_result(usage=used)), \
+             mock.patch("tools.spend.record_model_usage") as recorded:
+            ask_llm("the question")
+        recorded.assert_called_once_with(used)
 
     def test_composer_failures_raise_and_never_fall_back(self):
         with mock.patch("agent.llm_interface.ask_with_fallback") as ollama:

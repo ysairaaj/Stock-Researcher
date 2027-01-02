@@ -219,6 +219,7 @@ def deploy():
         _allow(["ssm:GetParameter"], parameter(STORAGE["key_parameter"]),
                parameter(BOT["approved_parameter"]), parameter(BOT["cursor_key_parameter"]),
                parameter(BOT["bot_token_parameter"])),
+        _allow(["ce:GetCostAndUsage"], "*"),
         _allow(["scheduler:CreateSchedule", "scheduler:DeleteSchedule", "scheduler:GetSchedule"],
                f"arn:aws:scheduler:{REGION}:{account}:schedule/default/sr-*"),
         {"Effect": "Allow", "Action": ["iam:PassRole"],
