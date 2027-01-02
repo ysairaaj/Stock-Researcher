@@ -43,7 +43,7 @@ STRUCTURE = {
 
 class ChartTest(local.TempMemory):
     def test_bands_keep_nearby_levels_and_stop_at_four(self):
-        ranges = {"stop": 85.0, "target": 143.0}
+        ranges = {"stop": 85.0, "target": 143.0, "band_low": 85.0, "band_high": 143.0}
         bands = chart.chart_bands(STRUCTURE, ranges)
         prices = [b["price"] for b in bands]
         self.assertLessEqual(len(bands), 4)
@@ -63,7 +63,8 @@ class ChartTest(local.TempMemory):
 
         with user_context(local.ALICE):
             planned = chart.trade_ranges("AAPL", 110.0, {"stop_loss": 92.0, "target_price": 140.0})
-        self.assertEqual((planned["stop"], planned["target"]), (92.0, 140.0))
+        self.assertEqual((planned["stop"], planned["target"]), (85.0, 130.0))
+        self.assertEqual((planned["plan_stop"], planned["plan_target"]), (92.0, 140.0))
 
     def test_unheld_stock_uses_the_current_price(self):
         with user_context(local.ALICE):
@@ -77,14 +78,17 @@ class ChartTest(local.TempMemory):
         with user_context(local.ALICE):
             planned = chart.trade_ranges("AAPL", 110.0, {"stop_loss": 92.0, "target_price": 140.0})
         self.assertEqual(planned["avg_price"], 100.0)
-        self.assertEqual((planned["stop"], planned["target"]), (92.0, 140.0))
+        self.assertEqual((planned["stop"], planned["target"]), (85.0, 130.0))
+        self.assertEqual((planned["plan_stop"], planned["plan_target"]), (92.0, 140.0))
 
     def test_render_returns_a_png_with_the_stop_and_target(self):
         with user_context(local.ALICE), \
              mock.patch.object(chart, "analyze_structure", return_value=STRUCTURE), \
              mock.patch.object(chart, "get_recent_history", return_value=weekly([100, 105, 110])):
             png = chart.render_chart("AAPL")
+            planned = chart.render_chart("AAPL", {"stop_loss": 92.0, "target_price": 140.0})
         self.assertTrue(png.startswith(b"\x89PNG"))
+        self.assertTrue(planned.startswith(b"\x89PNG"))
         self.assertGreater(len(png), 1000)
 
     def test_daily_summary_does_not_draw_a_chart(self):

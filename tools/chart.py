@@ -37,23 +37,32 @@ def _range_around(price, tolerance):
 
 
 def trade_ranges(ticker, price, plan=None):
-    """Stop and target bands. A plan overrides the saved percents."""
+    """
+    Current stop and target from the average buy, or from price if unheld.
+    A plan adds the after-buy stop and target without replacing the current ones.
+    """
     settings = get_risk_settings()
     held = _holding(ticker)
     avg = float(held["avg_price"]) if held and float(held.get("avg_price") or 0) > 0 else None
     basis = avg if avg else float(price)
+    stop = basis * (1 - float(settings["default_stop_pct"]) / 100)
+    target = basis * (1 + float(settings["default_target_pct"]) / 100)
+    plan_stop = plan_target = None
     if plan and plan.get("stop_loss") and plan.get("target_price"):
-        stop = float(plan["stop_loss"])
-        target = float(plan["target_price"])
-    else:
-        stop = basis * (1 - float(settings["default_stop_pct"]) / 100)
-        target = basis * (1 + float(settings["default_target_pct"]) / 100)
+        plan_stop = float(plan["stop_loss"])
+        plan_target = float(plan["target_price"])
+    lows = [stop] + ([plan_stop] if plan_stop is not None else [])
+    highs = [target] + ([plan_target] if plan_target is not None else [])
     return {
         "basis": basis,
         "held": bool(held),
         "avg_price": avg,
         "stop": stop,
         "target": target,
+        "plan_stop": plan_stop,
+        "plan_target": plan_target,
+        "band_low": min(lows),
+        "band_high": max(highs),
     }
 
 
@@ -91,7 +100,8 @@ def chart_bands(structure, ranges):
         add(supports[0], "support")
     if resistance:
         add(resistance[0], "resistance")
-    low, high = ranges["stop"], ranges["target"]
+    low = ranges.get("band_low", ranges["stop"])
+    high = ranges.get("band_high", ranges["target"])
     for zone in supports + resistance:
         if low <= float(zone["price"]) <= high:
             add(zone, "support" if float(zone["price"]) < structure["current_price"] else "resistance")
@@ -108,8 +118,15 @@ SUPPORT = "#57a5ff"
 RESIST = "#c9a0ff"
 STOP = "#ed4245"
 TARGET = "#3ba55d"
+PLAN_STOP = "#ff8a80"
+PLAN_TARGET = "#69f0ae"
 PRICE = "#f0b232"
 AVG = "#e8e8e8"
+
+
+def _hline(ax, frame, price, color, label, style="-"):
+    ax.axhline(price, color=color, linewidth=0.9, linestyle=style)
+    ax.text(len(frame) - 0.4, price, label, color=color, fontsize=7, va="bottom", ha="right")
 
 
 def _draw_candles(ax, frame):
@@ -148,24 +165,22 @@ def render_chart(ticker, plan=None):
     ax.set_facecolor(BG)
     _draw_candles(ax, frame)
 
-    # Stop and target stay ranges. Levels are lines: NOW's weekly zone width
-    # is about 8%, so filled bands stacked into one purple block.
-    stop_low, stop_high = _range_around(ranges["stop"], min(tolerance, 0.02))
-    target_low, target_high = _range_around(ranges["target"], min(tolerance, 0.02))
-    ax.axhspan(stop_low, stop_high, color=STOP, alpha=0.18, zorder=0)
-    ax.axhspan(target_low, target_high, color=TARGET, alpha=0.18, zorder=0)
-    ax.axhline(price, color=PRICE, linewidth=0.9, linestyle="--")
-    if ranges.get("avg_price"):
-        avg = float(ranges["avg_price"])
-        ax.axhline(avg, color=AVG, linewidth=0.9, linestyle="-.")
-        ax.text(len(frame) - 0.4, avg, f"Avg {avg:.2f}",
-                color=AVG, fontsize=7, va="bottom", ha="right")
-
     for band in bands:
         color = SUPPORT if band["kind"] == "support" else RESIST
-        ax.axhline(band["price"], color=color, linewidth=0.8, alpha=0.9)
+        low, high = _range_around(band["price"], tolerance)
+        ax.axhspan(low, high, color=color, alpha=0.16, zorder=0)
+        ax.axhline(band["price"], color=color, linewidth=0.8, alpha=0.95)
         ax.text(len(frame) - 0.4, band["price"], f"{band['kind'][0].upper()} {band['price']:.2f}",
                 color=color, fontsize=7, va="bottom", ha="right")
+
+    _hline(ax, frame, ranges["stop"], STOP, f"SL {ranges['stop']:.2f}", "--")
+    _hline(ax, frame, ranges["target"], TARGET, f"TP {ranges['target']:.2f}", "--")
+    if ranges.get("plan_stop") is not None:
+        _hline(ax, frame, ranges["plan_stop"], PLAN_STOP, f"Buy SL {ranges['plan_stop']:.2f}", ":")
+        _hline(ax, frame, ranges["plan_target"], PLAN_TARGET, f"Buy TP {ranges['plan_target']:.2f}", ":")
+    ax.axhline(price, color=PRICE, linewidth=0.9, linestyle="--")
+    if ranges.get("avg_price"):
+        _hline(ax, frame, float(ranges["avg_price"]), AVG, f"Avg {float(ranges['avg_price']):.2f}", "-.")
 
     ax.set_xlim(-1, len(frame) + 1)
     ax.set_title(f"{ticker}  ·  weekly  ·  {as_of}", loc="left", fontsize=11, color=FG)
