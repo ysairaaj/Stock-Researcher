@@ -178,6 +178,11 @@ class WorkerTest(WithKey, local.TempMemory):
             user_store().claim("busy", 60)
         self.assertIn("still working", self.send(command("ask", question="x")).text)
 
+    def test_spend_command_shows_the_month_totals(self):
+        with mock.patch("tools.spend.format_spend", return_value="Spend for 2027-01\nTotal: $1.75"):
+            reply = self.send(command("spend"))
+        self.assertIn("Total: $1.75", reply.text)
+
     def test_token_command_opens_the_page_and_asks_for_a_paste(self):
         reply = self.send(command("token"))
         self.assertIn("Open token page", reply.text)

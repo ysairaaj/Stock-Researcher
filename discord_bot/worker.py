@@ -412,6 +412,9 @@ def dispatch(interaction, reply):
         reply.answer("Started a new conversation.")
     elif name == "status":
         reply.answer(_status())
+    elif name == "spend":
+        from tools.spend import format_spend
+        reply.answer(format_spend())
     elif name == "buy":
         _draft(reply, options, "BUY")
     elif name == "sell":
