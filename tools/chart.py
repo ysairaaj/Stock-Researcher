@@ -96,10 +96,23 @@ def chart_bands(structure, ranges):
     return picked
 
 
+BG = "#1e1f22"
+FG = "#dbdee1"
+MUTED = "#949ba4"
+GRID = "#3f4147"
+UP = "#3ba55d"
+DOWN = "#ed4245"
+SUPPORT = "#57a5ff"
+RESIST = "#c9a0ff"
+STOP = "#ed4245"
+TARGET = "#3ba55d"
+PRICE = "#f0b232"
+
+
 def _draw_candles(ax, frame):
     for i, (_, row) in enumerate(frame.iterrows()):
         open_, high, low, close = (float(row[c]) for c in ("Open", "High", "Low", "Close"))
-        color = "#2e7d32" if close >= open_ else "#c62828"
+        color = UP if close >= open_ else DOWN
         ax.plot([i, i], [low, high], color=color, linewidth=0.8)
         bottom = min(open_, close)
         height = abs(close - open_) or (high - low) * 0.02 or 0.01
@@ -128,31 +141,35 @@ def render_chart(ticker, plan=None):
     as_of = str(frame.index[-1].date()) if hasattr(frame.index[-1], "date") else ""
 
     fig, ax = plt.subplots(figsize=(8.2, 4.6), dpi=120)
-    fig.patch.set_facecolor("white")
-    ax.set_facecolor("white")
+    fig.patch.set_facecolor(BG)
+    ax.set_facecolor(BG)
     _draw_candles(ax, frame)
 
-    stop_low, stop_high = _range_around(ranges["stop"], tolerance)
-    target_low, target_high = _range_around(ranges["target"], tolerance)
-    ax.axhspan(stop_low, stop_high, color="#ef9a9a", alpha=0.35, zorder=0)
-    ax.axhspan(target_low, target_high, color="#a5d6a7", alpha=0.35, zorder=0)
-    ax.axhline(price, color="#1565c0", linewidth=0.9, linestyle="--")
+    # Stop and target stay ranges. Levels are lines: NOW's weekly zone width
+    # is about 8%, so filled bands stacked into one purple block.
+    stop_low, stop_high = _range_around(ranges["stop"], min(tolerance, 0.02))
+    target_low, target_high = _range_around(ranges["target"], min(tolerance, 0.02))
+    ax.axhspan(stop_low, stop_high, color=STOP, alpha=0.18, zorder=0)
+    ax.axhspan(target_low, target_high, color=TARGET, alpha=0.18, zorder=0)
+    ax.axhline(price, color=PRICE, linewidth=0.9, linestyle="--")
 
     for band in bands:
-        low, high = _range_around(band["price"], tolerance)
-        color = "#1565c0" if band["kind"] == "support" else "#6a1b9a"
-        ax.axhspan(low, high, color=color, alpha=0.18, zorder=0)
+        color = SUPPORT if band["kind"] == "support" else RESIST
+        ax.axhline(band["price"], color=color, linewidth=0.8, alpha=0.9)
         ax.text(len(frame) - 0.4, band["price"], f"{band['kind'][0].upper()} {band['price']:.2f}",
-                color=color, fontsize=7, va="center", ha="right")
+                color=color, fontsize=7, va="bottom", ha="right")
 
     ax.set_xlim(-1, len(frame) + 1)
-    ax.set_title(f"{ticker}  ·  weekly  ·  {as_of}", loc="left", fontsize=11)
-    ax.set_ylabel("Price")
-    ax.tick_params(axis="x", labelbottom=False)
-    ax.grid(axis="y", linestyle=":", linewidth=0.5, alpha=0.6)
+    ax.set_title(f"{ticker}  ·  weekly  ·  {as_of}", loc="left", fontsize=11, color=FG)
+    ax.set_ylabel("Price", color=FG)
+    ax.tick_params(axis="x", labelbottom=False, colors=MUTED)
+    ax.tick_params(axis="y", colors=MUTED)
+    for spine in ax.spines.values():
+        spine.set_color(GRID)
+    ax.grid(axis="y", linestyle=":", linewidth=0.5, color=GRID, alpha=0.8)
     fig.tight_layout()
 
     out = BytesIO()
-    fig.savefig(out, format="png")
+    fig.savefig(out, format="png", facecolor=fig.get_facecolor())
     plt.close(fig)
     return out.getvalue()
