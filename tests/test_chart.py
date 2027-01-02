@@ -57,6 +57,7 @@ class ChartTest(local.TempMemory):
             ranges = chart.trade_ranges("AAPL", 110.0)
         self.assertTrue(ranges["held"])
         self.assertEqual(ranges["basis"], 100.0)
+        self.assertEqual(ranges["avg_price"], 100.0)
         self.assertAlmostEqual(ranges["stop"], 85.0)
         self.assertAlmostEqual(ranges["target"], 130.0)
 
@@ -68,8 +69,15 @@ class ChartTest(local.TempMemory):
         with user_context(local.ALICE):
             ranges = chart.trade_ranges("MSFT", 200.0)
         self.assertFalse(ranges["held"])
+        self.assertIsNone(ranges["avg_price"])
         self.assertAlmostEqual(ranges["stop"], 170.0)
         self.assertAlmostEqual(ranges["target"], 260.0)
+
+    def test_held_chart_keeps_the_average_buy_even_when_a_plan_sets_the_stop(self):
+        with user_context(local.ALICE):
+            planned = chart.trade_ranges("AAPL", 110.0, {"stop_loss": 92.0, "target_price": 140.0})
+        self.assertEqual(planned["avg_price"], 100.0)
+        self.assertEqual((planned["stop"], planned["target"]), (92.0, 140.0))
 
     def test_render_returns_a_png_with_the_stop_and_target(self):
         with user_context(local.ALICE), \
