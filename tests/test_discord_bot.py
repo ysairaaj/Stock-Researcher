@@ -44,12 +44,15 @@ class FakeReply:
         self.sent = []
 
     def edit(self, content, components=None, file=None):
-        self.sent.append((content, components))
+        self.sent.append((content, components, file))
 
     add = edit
 
+    def add_image(self, png, name="chart.png"):
+        self.sent.append((name, None, (name, png)))
+
     def answer(self, text, components=None):
-        self.sent.append((text, components))
+        self.sent.append((text, components, None))
 
     @property
     def text(self):
@@ -137,8 +140,8 @@ class WorkerTest(WithKey, local.TempMemory):
 
     def test_ask_answers_with_a_reply_button_and_counts_it(self):
         reply = self.send(command("ask", question="how is AAPL?"))
-        self.assertIn("answer to how is AAPL?", reply.text)
-        self.assertEqual(reply.sent[-1][1][0]["components"][0]["custom_id"], "reply")
+        self.assertIn("answer to how is AAPL?", reply.sent[0][0])
+        self.assertEqual(reply.sent[0][1][0]["components"][0]["custom_id"], "reply")
         self.assertIn("Questions today: 1 of 20", self.send(command("status", id="101")).text)
         self.assertIn("Questions today: 0 of 20", self.send(command("status", user=BOB, id="102")).text)
 
@@ -203,6 +206,35 @@ class WorkerTest(WithKey, local.TempMemory):
         self.assertIn("Order limit: $2,000", self.send(command("settings", user=BOB, id="3")).text)
         self.assertIn("Brokerage plan: A", self.send(command("settings", user=BOB, id="4")).text)
 
+    def test_chart_command_attaches_one_ticker(self):
+        with mock.patch("tools.chart.render_chart", return_value=b"png-bytes") as drawn:
+            reply = self.send(command("chart", ticker="aapl"))
+        drawn.assert_called_once_with("AAPL")
+        self.assertIn("AAPL", reply.sent[0][0])
+        self.assertEqual(reply.sent[-1][2][0], "AAPL.png")
+        self.assertEqual(reply.sent[-1][2][1], b"png-bytes")
+
+    def test_one_stock_ask_attaches_a_chart_and_research_does_not(self):
+        def one_stock(question, **kwargs):
+            import agent.agent_controller as controller
+            controller._note_chart_tool("analyze_structure", {"ticker": "AAPL"}, {})
+            return f"answer to {question}"
+
+        def two_stocks(question, **kwargs):
+            import agent.agent_controller as controller
+            controller._note_chart_tool("analyze_structure", {"ticker": "AAPL"}, {})
+            controller._note_chart_tool("analyze_structure", {"ticker": "MSFT"}, {})
+            return f"answer to {question}"
+
+        with mock.patch("tools.chart.render_chart", return_value=b"png-bytes") as drawn:
+            asked = self.send(command("ask", id="10", question="how is AAPL?"), answer=one_stock)
+            compared = self.send(command("ask", id="11", question="AAPL vs MSFT"), answer=two_stocks)
+            researched = self.send(command("research", id="12"), answer=one_stock)
+        self.assertEqual(asked.sent[-1][2][0], "AAPL.png")
+        self.assertTrue(all(item[2] is None for item in compared.sent))
+        self.assertTrue(all(item[2] is None for item in researched.sent))
+        drawn.assert_called_once()
+
 
 class ReplyTest(unittest.TestCase):
     def sent(self, text):
@@ -226,6 +258,18 @@ class ReplyTest(unittest.TestCase):
         ((method, kwargs),) = self.sent("word " * 3000)
         self.assertIn("files[0]", kwargs["files"])
         self.assertLessEqual(len(json.loads(kwargs["data"]["payload_json"])["content"]), 2000)
+
+    def test_a_png_is_attached_as_image_bytes(self):
+        calls = []
+
+        def request(method, url, **kwargs):
+            calls.append((method, kwargs))
+            return mock.Mock(status_code=200, ok=True)
+
+        with mock.patch.object(reply_module.requests, "request", request):
+            reply_module.Reply("app", "tok").add_image(b"\x89PNG", "AAPL.png")
+        name, body, kind = calls[0][1]["files"]["files[0]"]
+        self.assertEqual((name, body, kind), ("AAPL.png", b"\x89PNG", "image/png"))
 
 
 class CloudClaimTest(unittest.TestCase):
