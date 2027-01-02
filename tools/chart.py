@@ -40,7 +40,8 @@ def trade_ranges(ticker, price, plan=None):
     """Stop and target bands. A plan overrides the saved percents."""
     settings = get_risk_settings()
     held = _holding(ticker)
-    basis = float(held["avg_price"]) if held and float(held.get("avg_price") or 0) > 0 else float(price)
+    avg = float(held["avg_price"]) if held and float(held.get("avg_price") or 0) > 0 else None
+    basis = avg if avg else float(price)
     if plan and plan.get("stop_loss") and plan.get("target_price"):
         stop = float(plan["stop_loss"])
         target = float(plan["target_price"])
@@ -50,6 +51,7 @@ def trade_ranges(ticker, price, plan=None):
     return {
         "basis": basis,
         "held": bool(held),
+        "avg_price": avg,
         "stop": stop,
         "target": target,
     }
@@ -107,6 +109,7 @@ RESIST = "#c9a0ff"
 STOP = "#ed4245"
 TARGET = "#3ba55d"
 PRICE = "#f0b232"
+AVG = "#e8e8e8"
 
 
 def _draw_candles(ax, frame):
@@ -152,6 +155,11 @@ def render_chart(ticker, plan=None):
     ax.axhspan(stop_low, stop_high, color=STOP, alpha=0.18, zorder=0)
     ax.axhspan(target_low, target_high, color=TARGET, alpha=0.18, zorder=0)
     ax.axhline(price, color=PRICE, linewidth=0.9, linestyle="--")
+    if ranges.get("avg_price"):
+        avg = float(ranges["avg_price"])
+        ax.axhline(avg, color=AVG, linewidth=0.9, linestyle="-.")
+        ax.text(len(frame) - 0.4, avg, f"Avg {avg:.2f}",
+                color=AVG, fontsize=7, va="bottom", ha="right")
 
     for band in bands:
         color = SUPPORT if band["kind"] == "support" else RESIST
