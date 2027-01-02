@@ -18,6 +18,8 @@ def _option(kind, name, description, required=False):
 COMMANDS = [
     _command("ask", "Ask about stocks or your portfolio",
              _option(STRING, "question", "Your question", required=True)),
+    _command("chart", "Weekly chart of one stock with nearby levels",
+             _option(STRING, "ticker", "Stock symbol", required=True)),
     _command("research", "Full research of your holdings and watchlist (takes a few minutes)"),
     _command("connect", "Sign in to INDmoney"),
     _command("disconnect", "Sign out of INDmoney"),

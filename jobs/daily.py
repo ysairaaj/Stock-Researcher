@@ -21,7 +21,7 @@ from tools.holdings_aggregator import fetch_watchlist, get_portfolio_snapshot
 from tools.price_history import get_recent_history, get_weekly_history
 from tools.scanner_engine import MAX_WORKERS, NEAR_SUPPORT_PCT
 from tools.signal_engine import analyze_structure
-from tools.trade_planner import max_order_usd, plan_trade
+from tools.trade_planner import get_risk_settings, max_order_usd, plan_trade
 
 LATEST_SUMMARY_FILE = "daily/latest.json"
 REGIME_SYMBOL = "SPY"
@@ -120,6 +120,10 @@ def _target_pct():
     return float(config.section("risk_defaults")["default_target_pct"])
 
 
+def _stop_pct():
+    return float(get_risk_settings()["default_stop_pct"])
+
+
 def _take_profit(holding, failed):
     """
     Sell half the current position once price is 30% above the average buy.
@@ -154,6 +158,34 @@ def _take_profit(holding, failed):
     }
 
 
+def _stop_loss(holding, failed):
+    """
+    Sell the whole holding once price is at or below the saved stop under the
+    average buy. Confirm uses the live quantity, so fractional shares are kept.
+    """
+    ticker = holding["ticker"]
+    if ticker in failed:
+        return None
+    avg = float(holding.get("avg_price") or 0)
+    closes = _last_two_closes(ticker)
+    price = closes["close"] if closes else float(holding.get("current_price") or 0)
+    held = float(holding.get("quantity") or 0)
+    stop_pct = _stop_pct()
+    if avg <= 0 or price <= 0 or held <= 0 or price > avg * (1 - stop_pct / 100):
+        return None
+    return {
+        "kind": "stop_loss",
+        "ticker": ticker,
+        "avg_price": round(avg, 2),
+        "close": round(price, 2),
+        "loss_pct": round((avg - price) / avg * 100, 2),
+        "stop_pct": stop_pct,
+        "shares": held,
+        "held": held,
+        "sell_all": True,
+    }
+
+
 def _buy_idea(ticker, near, cash, limit, held=False):
     plan = plan_trade(ticker, near["close"])
     if plan.get("decision") not in ("fit", "reduce"):
@@ -180,16 +212,19 @@ def _buy_idea(ticker, near, cash, limit, held=False):
 
 def _opportunities(snapshot, watchlist, failed):
     """
-    Holdings and watchlist: sells at the target, holdings that broke support,
-    then adds or new buys near support that plan_trade accepts.
+    Holdings and watchlist: sells at the stop, sells at the target, holdings
+    that broke support, then adds or new buys near support that plan_trade accepts.
     """
     held = {h["ticker"]: h for h in snapshot["holdings"]}
     cash = snapshot["totals"]["cash_available"]
-    sells, broke, buys, no_room = [], [], [], 0
+    stops, sells, broke, buys, no_room = [], [], [], [], 0
     limit = max_order_usd()
 
     for ticker, holding in sorted(held.items()):
         try:
+            stopped = _stop_loss(holding, failed)
+            if stopped:
+                stops.append(stopped)
             profit = _take_profit(holding, failed)
             if profit:
                 sells.append(profit)
@@ -198,6 +233,8 @@ def _opportunities(snapshot, watchlist, failed):
             found = _broke_support(ticker)
             if found:
                 broke.append({"kind": "broke_support", "ticker": ticker, **found})
+            if stopped:
+                continue
             near = _near_support(ticker)
             if not near:
                 continue
@@ -223,7 +260,7 @@ def _opportunities(snapshot, watchlist, failed):
             print(f"[daily] could not check {ticker}: {e}")
 
     buys.sort(key=lambda b: b["distance_pct"])
-    return sells + broke + buys, no_room
+    return stops + sells + broke + buys, no_room
 
 
 def _summarise(account, failed):
@@ -285,6 +322,11 @@ def format_summary(report):
             lines.append(
                 f"- {item['ticker']} (held) closed at ${item['close']:,.2f}, "
                 f"below support ${item['level']:,.2f}"
+            )
+        elif item["kind"] == "stop_loss":
+            lines.append(
+                f"- {item['ticker']} (held) is {item['loss_pct']}% below the average buy "
+                f"${item['avg_price']:,.2f}. Sell card: all {item['held']:g} shares"
             )
         elif item["kind"] == "take_profit":
             lines.append(

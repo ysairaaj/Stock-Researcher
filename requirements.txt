@@ -3,6 +3,7 @@ yfinance
 pandas
 numpy
 requests
+matplotlib
 
 # Web search: real DuckDuckGo results (latest reports)
 duckduckgo-search>=4.0.0

@@ -40,9 +40,11 @@ class Reply:
         for attempt in range(3):
             if file:
                 name, content = file
+                body = content if isinstance(content, (bytes, bytearray)) else content.encode()
+                kind = "image/png" if str(name).endswith(".png") else "application/octet-stream"
                 r = requests.request(method, url, headers=HEADERS, timeout=TIMEOUT,
                                      data={"payload_json": json.dumps(payload)},
-                                     files={"files[0]": (name, content.encode())})
+                                     files={"files[0]": (name, body, kind)})
             else:
                 r = requests.request(method, url, headers=HEADERS, timeout=TIMEOUT, json=payload)
             if r.status_code != 429 or attempt == 2:
@@ -55,8 +57,11 @@ class Reply:
         self._send("PATCH", f"{self._url}/messages/@original",
                    {"content": content[:LIMIT], "components": components or []}, file)
 
-    def add(self, content, components=None):
-        self._send("POST", self._url, {"content": content[:LIMIT], "components": components or []})
+    def add(self, content, components=None, file=None):
+        self._send("POST", self._url, {"content": content[:LIMIT], "components": components or []}, file)
+
+    def add_image(self, png, name="chart.png"):
+        self.add(name, file=(name, png))
 
     def answer(self, text, components=None):
         """The whole answer: split, or attached when very long. Buttons go last."""

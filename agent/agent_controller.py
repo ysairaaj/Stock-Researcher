@@ -1,4 +1,5 @@
 import json
+from contextvars import ContextVar
 
 import config
 from agent.llm_interface import ask_llm
@@ -9,6 +10,13 @@ from agent.number_check import unverified_numbers
 
 MAX_STEPS = 10
 MAX_NUMBER_RETRIES = 2
+
+_chart_run = ContextVar("chart_run", default=None)
+_INDEX_TICKERS = {"SPY", "QQQ", "IWM", "^GSPC", "^DJI", "^IXIC", "^NSEI"}
+_MULTI_TOOLS = {
+    "scan_stocks", "rank_trades", "research_portfolio",
+    "get_sp500_list", "get_nifty50_list", "get_major_etfs",
+}
 
 
 SYSTEM_PROMPT = """
@@ -906,6 +914,44 @@ def _fallback_research_markdown(report, narratives):
     return "\n".join(lines)
 
 
+def _begin_chart_run(research=False):
+    _chart_run.set({"research": bool(research), "multi": bool(research), "tickers": set(), "plan": None})
+
+
+def _note_chart_tool(name, args, result):
+    info = _chart_run.get()
+    if not info:
+        return
+    args = args or {}
+    tickers = []
+    if args.get("ticker"):
+        tickers.append(args["ticker"])
+    listed = args.get("tickers")
+    if isinstance(listed, (list, tuple)):
+        tickers.extend(listed)
+        if len(listed) > 1:
+            info["multi"] = True
+    elif listed:
+        tickers.append(listed)
+    if name in _MULTI_TOOLS:
+        info["multi"] = True
+    for raw in tickers:
+        ticker = str(raw or "").upper().strip()
+        if ticker and ticker not in _INDEX_TICKERS:
+            info["tickers"].add(ticker)
+    if name == "plan_trade" and isinstance(result, dict) and "error" not in result:
+        info["plan"] = result
+
+
+def chart_request():
+    """One ticker and optional plan from the last ask, or None if a chart should not be drawn."""
+    info = _chart_run.get() or {}
+    tickers = sorted(info.get("tickers") or [])
+    if info.get("research") or info.get("multi") or len(tickers) != 1:
+        return None
+    return tickers[0], info.get("plan")
+
+
 def run_research_portfolio_flow(user_query, model=None, instructions=""):
     """
     Hard-orchestrated research: code runs the pipeline, then the LLM narrates
@@ -917,6 +963,7 @@ def run_research_portfolio_flow(user_query, model=None, instructions=""):
         load_research_narratives,
     )
 
+    _begin_chart_run(research=True)
     print("[agent] research intent detected; running research_portfolio pipeline")
     report = research_portfolio(include_watchlist=True, refresh=False)
     if isinstance(report, dict) and report.get("error"):
@@ -981,6 +1028,7 @@ def run_agent(user_query, model=None, instructions=""):
 
     add_message("user", user_query)
     compact_conversation(lambda messages, size: _summarise_session(messages, size, model))
+    _begin_chart_run(research=needs_research_portfolio(user_query))
 
     if needs_research_portfolio(user_query):
         return run_research_portfolio_flow(user_query, model=model, instructions=instructions)
@@ -1098,6 +1146,7 @@ def run_agent(user_query, model=None, instructions=""):
             if check:
                 result = dict(result)
                 result["stop_check"] = check
+        _note_chart_tool(tool_name, args, result)
 
         conversation += f"\nTool result: {result}\n"
         sources += f"\nTool result: {result}\n"

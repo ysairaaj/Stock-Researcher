@@ -126,6 +126,19 @@ class OrderTest(local.TempMemory):
         self.assertNotIn("amount", self.broker.placed[0])
         self.assertEqual(placed["shares"], 2.0)
 
+    def test_sell_all_confirm_skips_the_order_limit(self):
+        self.broker.held = 30.0
+        with user_context(local.ALICE):
+            card = cards.create_card("AAPL", "SELL", "MARKET", sell_all=True, reason="Sell all")
+            cards.review(card["id"], card["version"])
+            card = cards.load(card["id"])
+            with self.assertRaises(ValueError):
+                cards.create_card("AAPL", "BUY", "MARKET", amount_usd=5000)
+        with mock.patch.dict(os.environ, {"ORDERS_ENABLED": "true", "ORDERS_ALLOWED_USERS": local.ALICE}), user_context(local.ALICE):
+            placed, _ = cards.confirm(card["id"], card["version"], schedule_check=lambda c: True)
+        self.assertEqual(self.broker.placed[0]["quantity"], 30.0)
+        self.assertEqual(placed["shares"], 30.0)
+
     def test_editing_a_sell_all_card_uses_the_new_share_count(self):
         with user_context(local.ALICE):
             card = cards.create_card("AAPL", "SELL", "MARKET", sell_all=True, shares=2, reason="Sell all")

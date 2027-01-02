@@ -15,7 +15,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 import config
-from agent.agent_controller import needs_research_portfolio, run_agent
+from agent.agent_controller import _begin_chart_run, chart_request, needs_research_portfolio, run_agent
 from agent.context import user_context
 from agent.memory_engine import clear_conversation
 from discord_bot import protocol
@@ -119,6 +119,7 @@ def _ask(question, reply):
             if research:
                 reply.edit("Researching your holdings and watchlist. This takes a few minutes.")
             take_pending()
+            _begin_chart_run(research)
             answer = run_agent(question, instructions=PHONE_STYLE)
             drafted = take_pending()
         except BaseException:
@@ -131,8 +132,36 @@ def _ask(question, reply):
             card = load(card_id)
             if card:
                 reply.add(card_text(card), card_buttons(card))
+        if not research:
+            _attach_chart(reply, chart_request())
     finally:
         store.release("busy")
+
+
+def _attach_chart(reply, request):
+    if not request:
+        return
+    ticker, plan = request
+    try:
+        from tools.chart import render_chart
+        reply.add_image(render_chart(ticker, plan), f"{ticker}.png")
+    except Exception as e:
+        print(f"[chart] could not draw {ticker}: {e}")
+
+
+def _chart(reply, ticker):
+    ticker = str(ticker or "").upper().strip()
+    try:
+        from tools.chart import render_chart
+        png = render_chart(ticker)
+    except ValueError as e:
+        reply.answer(str(e))
+        return
+    except Exception:
+        reply.answer(f"Could not draw a chart for {ticker or 'that stock'}.")
+        return
+    reply.answer(f"**{ticker}** weekly chart")
+    reply.add_image(png, f"{ticker}.png")
 
 
 TOKEN_PAGE = "https://indstocks.com/app/api-trading/access-tokens"
@@ -398,6 +427,8 @@ def dispatch(interaction, reply):
     options = {o["name"]: o.get("value") for o in data.get("options") or []}
     if name == "ask":
         _ask(str(options.get("question", "")).strip(), reply)
+    elif name == "chart":
+        _chart(reply, options.get("ticker"))
     elif name == "research":
         _ask("Analyze my portfolio", reply)
     elif name == "token":
@@ -524,6 +555,14 @@ def _morning_cards(token, user_id, items):
                         shares=item.get("shares"),
                         amount_usd=item.get("amount_usd"),
                         sell_all=bool(item.get("sell_all")),
+                    )
+                elif item.get("kind") == "stop_loss":
+                    card = create_card(
+                        item["ticker"], "SELL", "MARKET",
+                        reason=(f"{item['loss_pct']}% below the average buy ${item['avg_price']}. "
+                                "Selling the whole holding."),
+                        shares=item.get("shares"),
+                        sell_all=True,
                     )
                 else:
                     continue

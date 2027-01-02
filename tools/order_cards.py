@@ -405,7 +405,8 @@ def confirm(card_id, version, schedule_check=None, schedule_refresh=None):
     if value is None:
         price = card["limit_price"] or trade.quote(card["ticker"])["price"]
         value = (card["shares"] or 0) * price
-    if value > max_order_usd():
+    # A sell-all exit closes a holding. The per-order cap is for new size.
+    if value > max_order_usd() and not card.get("sell_all"):
         raise ValueError(f"That is above your order limit of ${max_order_usd():,.0f}.")
     if card["order_type"] == "MARKET" and not trade.market_open():
         raise ValueError("The market is closed for market orders. Edit this into a limit order.")

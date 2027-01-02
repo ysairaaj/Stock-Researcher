@@ -186,6 +186,38 @@ class DailyTest(WithYahoo):
         report = self.run_daily(users=(local.ALICE,))[local.ALICE]
         self.assertFalse(any(item["kind"] == "take_profit" for item in report["opportunities"]))
 
+    def test_a_15_percent_loss_drafts_a_sell_all_and_does_not_add(self):
+        self.yahoo.frames["AAPL"] = bars(100.0, 85.0)
+
+        def structure(ticker):
+            return {"supports": [{"price": 84.0, "strength": "STRONG"}], "resistance": []}
+
+        plan = {"decision": "fit", "position_value": 200.0, "stop_loss": 72.0, "target_price": 110.0}
+        with mock.patch.object(daily, "plan_trade", return_value=plan):
+            report = self.run_daily(users=(local.ALICE,), structure=structure)[local.ALICE]
+        stop = next(item for item in report["opportunities"] if item["kind"] == "stop_loss")
+        self.assertEqual((stop["ticker"], stop["avg_price"], stop["sell_all"], stop["shares"]),
+                         ("AAPL", 100.0, True, 2.0))
+        self.assertFalse(any(item["kind"] == "near_support" for item in report["opportunities"]))
+        self.assertIn("Sell card: all 2 shares", report["text"])
+
+        self.yahoo.frames["AAPL"] = bars(100.0, 85.1)
+        report = self.run_daily(users=(local.ALICE,))[local.ALICE]
+        self.assertFalse(any(item["kind"] == "stop_loss" for item in report["opportunities"]))
+
+        with user_context(local.ALICE):
+            set_risk_settings(default_stop_pct=10)
+        self.yahoo.frames["AAPL"] = bars(100.0, 90.0)
+        report = self.run_daily(users=(local.ALICE,))[local.ALICE]
+        stop = next(item for item in report["opportunities"] if item["kind"] == "stop_loss")
+        self.assertEqual(stop["stop_pct"], 10.0)
+
+        from tools.order_cards import confirm, create_card
+        with user_context(local.ALICE):
+            card = create_card("AAPL", "SELL", "MARKET", sell_all=True, reason="Stop")
+            with self.assertRaises(ValueError):
+                confirm(card["id"], card["version"], schedule_check=lambda c: True)
+
     def test_top_positions_total_is_computed_by_code(self):
         with user_context(local.ALICE):
             concentration = get_portfolio_snapshot()["concentration"]
